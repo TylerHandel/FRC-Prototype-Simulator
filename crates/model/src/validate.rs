@@ -72,7 +72,7 @@ pub fn issues(r: &Robot, lib: &library::Library) -> Vec<Issue> {
             _ => {}
         }
         if !r.drives.iter().any(|d| d.target == DriveTarget::Shaft { shaft: x.shaft }) {
-            issue(&mut v, Severity::Warning, Target::Roller(x.id), format!("{} has no motor", x.name));
+            issue(&mut v, Severity::Info, Target::Roller(x.id), format!("{} has no motor: it spins freely, turned by the pieces (an idler)", x.name));
         }
     }
     // the drivetrain

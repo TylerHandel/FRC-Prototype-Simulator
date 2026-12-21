@@ -95,10 +95,31 @@ struct JointRt { id: Id, jnt: usize, kind: JointKind, range: Option<[f64; 2]>, f
 enum Target { Joint { joint: usize, act: usize }, Shaft { shaft: usize } }
 
 #[derive(Debug, Clone)]
-struct DriveRt { id: Id, name: String, motor: Motor, target: Target, control: Control, state: control::State, out: crate::motor::MotorOut, inertia: f64, brake: bool }
+struct DriveRt {
+    id: Id, name: String, motor: Motor, target: Target, control: Control, state: control::State, out: crate::motor::MotorOut, inertia: f64, brake: bool,
+    /// a button was running it last step
+    was_run: bool,
+}
 
 #[derive(Debug, Clone)]
-struct ShaftRt { id: Id, omega: f64, angle: f64, inertia: f64, drag: f64, torque: f64 }
+struct ShaftRt {
+    id: Id, omega: f64, angle: f64, inertia: f64, drag: f64,
+    /// this step's torque from the pieces, and the tread's stiffness against turning (both at the shaft)
+    torque: f64, stiffness: f64,
+    /// the link the shaft's bearings and motor are on, and a roller's axis and ratio there
+    mount: Option<(usize, V3, f64)>,
+    /// speed before this step, and whether a motor moved it this step
+    omega_before: f64, driven_step: bool,
+}
+
+/// A shaft's next speed: the motor's torque and its back-EMF slope `kd`, the pieces' torque and
+/// the tread's stiffness, and drag, all implicit where they depend on the speed (a light idler
+/// gripped by many slices is stiff, and would ring if stepped explicitly).
+fn shaft_speed(s: &ShaftRt, motor: f64, kd: f64, dt: f64) -> f64 {
+    let j = s.inertia.max(1e-7);
+    let k = s.stiffness * dt * dt;
+    ((j + k) * s.omega + dt * (motor + kd * s.omega + s.torque)) / (j + k + dt * (kd + s.drag))
+}
 
 #[derive(Debug, Clone)]
 struct RollerRt { id: Id, shaft: usize, ratio: f64, link: usize, center: V3, axis: V3, surface: RollerSurface, friction: Vec<(f64, f64)>, full: bool, wheel: String, radius: f64 }
@@ -513,7 +534,7 @@ impl World {
         engine.forward();
         let mdiag = engine.mass_diag();
 
-        let mut shafts: Vec<ShaftRt> = r.shafts.iter().map(|s| ShaftRt { id: s.id, omega: 0.0, angle: 0.0, inertia: s.inertia, drag: s.drag, torque: 0.0 }).collect();
+        let mut shafts: Vec<ShaftRt> = r.shafts.iter().map(|s| ShaftRt { id: s.id, omega: 0.0, angle: 0.0, inertia: s.inertia, drag: s.drag, torque: 0.0, stiffness: 0.0, mount: None, omega_before: 0.0, driven_step: false }).collect();
         let mut rollers = Vec::new();
         for x in &r.rollers {
             let Some(si) = shafts.iter().position(|s| s.id == x.shaft) else { continue };
@@ -561,7 +582,7 @@ impl World {
                     (Target::Shaft { shaft: si }, shafts[si].inertia)
                 }
             };
-            drives.push(DriveRt { id: d.id, name: d.name.clone(), motor: m, target, control: d.control.clone(), state: control::State::default(), out: Default::default(), inertia, brake: d.brake });
+            drives.push(DriveRt { id: d.id, name: d.name.clone(), motor: m, target, control: d.control.clone(), state: control::State::default(), out: Default::default(), inertia, brake: d.brake, was_run: false });
         }
         let mechs = r.mechanisms.iter().map(|m| {
             let full = scene.mode == Mode::Bench || project.fidelity(m) == Fidelity::Full;
@@ -770,7 +791,7 @@ impl World {
                 }
             }
         }
-        for s in &mut self.shafts { if let Some(o) = old.shafts.iter().find(|x| x.id == s.id) { s.omega = o.omega; s.angle = o.angle; } }
+        for s in &mut self.shafts { if let Some(o) = old.shafts.iter().find(|x| x.id == s.id) { s.omega = o.omega; s.omega_before = o.omega; s.angle = o.angle; } }
         if self.pieces.len() == old.pieces.len() {
             for (i, p) in self.pieces.iter_mut().enumerate() {
                 let o = &old.pieces[i];
@@ -870,16 +891,37 @@ impl World {
             for (fj, k) in &jr.followers { bias += self.engine.bias(*fj) * k; }
             let pl = control::Plant { kind: jr.kind, q: self.engine.q(jr.jnt), qd: self.engine.qd(jr.jnt), inertia: self.drives[i].inertia, bias, range: jr.range, bus: bus_v };
             let d = &mut self.drives[i];
-            let volts = if let Some(v) = self.cmd.run.get(&d.id) {
-                if matches!(d.control, Control::Velocity { .. }) {
-                    control::joint_volts(&d.control, &mut d.state, *v, &pl, &d.motor, dt)
-                } else { *v }
-            } else {
-                let target = self.cmd.targets.get(&d.id).copied().unwrap_or(pl.q);
-                control::joint_volts(&d.control, &mut d.state, target, &pl, &d.motor, dt)
+            let held = self.cmd.run.get(&d.id).copied();
+            let positional = matches!(d.control, Control::Position { .. } | Control::Ideal);
+            let volts = match held {
+                Some(v) => {
+                    d.was_run = true;
+                    if matches!(d.control, Control::Velocity { .. }) { control::joint_volts(&d.control, &mut d.state, v, &pl, &d.motor, dt) } else { v }
+                }
+                None => {
+                    if d.was_run && positional {
+                        // a jog let go: hold where it is, the profile starting from here (it
+                        // used to head back to the old target at full effort)
+                        self.cmd.targets.insert(d.id, pl.q);
+                        d.state.started = false;
+                        d.state.integral = 0.0;
+                    }
+                    d.was_run = false;
+                    if positional {
+                        let target = self.cmd.targets.get(&d.id).copied().unwrap_or(pl.q);
+                        control::joint_volts(&d.control, &mut d.state, target, &pl, &d.motor, dt)
+                    } else {
+                        // volts and speed loops rest at 0 V with nothing held (they used to be
+                        // handed the joint's starting position, as volts or as a speed)
+                        d.state.integral = 0.0;
+                        0.0
+                    }
+                }
             };
             let volts = if self.bus.brownout || self.bus.tripped { 0.0 } else { volts.clamp(-bus_v, bus_v) };
-            d.out = d.motor.torque(pl.qd, volts, bus_v);
+            let coast = held.is_none() && !positional && !d.brake || self.bus.brownout || self.bus.tripped;
+            // coasting, the controller passes no current: the volts match the back-EMF
+            d.out = if coast { crate::motor::MotorOut { volts: d.motor.back_emf(pl.qd), ..Default::default() } } else { d.motor.torque(pl.qd, volts, bus_v) };
             supply += d.out.supply;
             self.engine.set_ctrl(act, d.out.volts);
         }
@@ -898,7 +940,7 @@ impl World {
 
         // ---- roller contact ----
         self.roller_load.fill(0.);
-        for s in &mut self.shafts { s.torque = 0.0; }
+        for s in &mut self.shafts { s.torque = 0.0; s.stiffness = 0.0; s.mount = None; }
         self.contacts.clear();
         self.contact_bodies.clear();
         let mut out = Vec::new();
@@ -913,6 +955,7 @@ impl World {
             let spin = self.shafts[rl.shaft].omega * rl.ratio;
             let zero = lp.rotate(qrot(quat_from_to([0.,1.,0.], rl.axis), [1.,0.,0.]));
             let rs = RollerState { zero, phase: self.shafts[rl.shaft].angle * rl.ratio, center: c, axis: a, spin, lin: lv, ang: av };
+            if self.shafts[rl.shaft].mount.is_none() { self.shafts[rl.shaft].mount = Some((b, a, rl.ratio)); }
             for (pi, p) in self.pieces.iter().enumerate() {
                 if p.at != PieceWhere::Free { continue; }
                 let (pos, q) = self.engine.free_pose(p.jnt);
@@ -925,12 +968,19 @@ impl World {
                 for sc in &out {
                     self.engine.push(p.body, sc.force, sc.point);
                     // the roller pushes back on its link, except its turn about its own axis,
-                    // which the shaft and motor take
+                    // which goes to the shaft (and from there, what the shaft doesn't take up
+                    // in speeding up, through its motor and bearings to the link: below)
                     let fr = neg(sc.force);
-                    let axial = dot(cross(sub(sc.point, c), fr), a);
+                    let arm = cross(sub(sc.point, c), fr);
+                    let axial = dot(arm, a);
                     self.engine.push(b, fr, sc.point);
                     self.engine.torque(b, scale(a, -axial));
                     self.shafts[rl.shaft].torque += axial * rl.ratio;
+                    if !sc.sliding {
+                        // a gripping tread is a stiff spring against the shaft turning
+                        let r = len(sub(sub(sc.point, c), scale(a, dot(sub(sc.point, c), a))));
+                        self.shafts[rl.shaft].stiffness += 0.8 * sc.stiffness * r * r * rl.ratio * rl.ratio;
+                    }
                     self.contacts.push(*sc);
                     self.contact_bodies.push((rl.id, pi));
                     self.roller_load[pi] += sc.normal_force;
@@ -988,12 +1038,21 @@ impl World {
             d.out = if coast { Default::default() } else { d.motor.torque(s.omega, volts, bus_v) };
             supply += d.out.supply;
             let kd = if d.out.limited || coast || regulating { 0.0 } else { d.motor.slope() };
-            let j = s.inertia.max(1e-7);
-            s.omega = (j * s.omega + dt * (d.out.torque + kd * s.omega + s.torque)) / (j + dt * (kd + s.drag));
+            s.omega = shaft_speed(s, d.out.torque, kd, dt);
+            s.driven_step = true;
         }
         for s in &mut self.shafts {
-            // shafts with no drive spin down on their own drag
+            // a shaft with no motor (an idler) turns with what the pieces do to it, and its drag
+            if !s.driven_step { s.omega = shaft_speed(s, 0.0, 0.0, dt); }
+            s.driven_step = false;
             s.angle += s.omega * dt;
+            // what the shaft didn't take up in speeding up went through its motor and bearings
+            // into the link it's on: a stalled roller holding a piece twists its arm
+            if let Some((body, axis, ratio)) = s.mount {
+                let react = s.torque - s.inertia.max(1e-7) * (s.omega - s.omega_before) / dt;
+                if ratio != 0.0 { self.engine.torque(body, scale(axis, react / ratio)); }
+            }
+            s.omega_before = s.omega;
         }
 
         // ---- the drivetrain ----
@@ -1031,9 +1090,12 @@ impl World {
                 c = [c[0] * cy + c[1] * sy, -c[0] * sy + c[1] * cy, c[2]];
             }
             let body = swerve::Body { yaw, vel: [lin[0], lin[1]], omega: ang[2], mass, iz: iz.max(0.1), com: [com[0], com[1]], origin: [pos[0], pos[1]] };
-            let (pushes, isum) = if self.bus.brownout || self.bus.tripped { drv.step(body, [0.0; 3], &down, bus_v, dt) } else { drv.step(body, c, &down, bus_v, dt) };
+            // a brownout (or a tripped breaker) disables every output: the wheels roll free, they
+            // don't brake the robot to a stop at full current
+            let (pushes, isum) = if self.bus.brownout || self.bus.tripped { (Vec::new(), 0.0) } else { drv.step(body, c, &down, bus_v, dt) };
             supply += isum;
-            if std::env::var("DEBUG_DRIVE").is_ok() && (self.time * 1000.0) as i64 % 250 == 0 {
+            static DEBUG_DRIVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *DEBUG_DRIVE.get_or_init(|| std::env::var("DEBUG_DRIVE").is_ok()) && (self.time * 1000.0) as i64 % 250 == 0 {
                 let fx: f64 = pushes.iter().map(|p| p.force[0]).sum();
                 eprintln!("t {:.3} vx {:.3} fx {:.1} mass {:.1} iz {:.2}", self.time, lin[0], fx, mass, iz);
             }
@@ -1047,7 +1109,10 @@ impl World {
         self.engine.step();
         self.time += dt;
         self.bus.step(supply, dt);
-        if !self.engine.finite() { self.warnings.push("The simulation blew up (a value went to infinity). Try a smaller step or softer settings.".into()); }
+        if !self.engine.finite() {
+            let msg = "The simulation blew up (a value went to infinity). Try a smaller step or softer settings.";
+            if !self.warnings.iter().any(|w| w == msg) { self.warnings.push(msg.into()); }
+        }
 
         // ---- the game ----
         if self.game.is_some() { self.game_step(); }

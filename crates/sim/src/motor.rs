@@ -20,7 +20,7 @@ pub struct MotorOut {
     pub torque: f64,
     /// stator current, all motors together, A
     pub current: f64,
-    /// battery current, all motors together, A
+    /// battery current, all motors together, A: negative while braking returns energy
     pub supply: f64,
     /// the volts actually applied (after limits)
     pub volts: f64,
@@ -47,8 +47,14 @@ impl Motor {
         let limited = i.abs() > cap;
         let ic = if limited { i.signum() * cap } else { i };
         let applied = eb + ic * self.c.r;
-        let p = if ic * w > 0.0 { ic * ew + ic * ic * self.c.r } else { (ic * applied).abs() };
-        let supply = if bus > 0.0 { p.abs() / bus } else { 0.0 };
+        // the battery's side: motoring, it pays for the work plus the copper's heat; braking, the
+        // controller hands energy back (V*I < 0) unless it pushes against the motion (plugging)
+        let p = if ic * w > 0.0 { ic * ew + ic * ic * self.c.r } else if ic * applied < 0.0 {
+            // never more back than the motion gives up, less the copper's heat
+            let absorbed = -(self.c.kt.min(1.0 / self.c.kv) * ic * w * self.ratio) - ic * ic * self.c.r;
+            -(ic * applied).abs().min(absorbed.max(0.0))
+        } else { ic * applied };
+        let supply = if bus > 0.0 { p / bus } else { 0.0 };
         MotorOut { torque: self.count * self.c.kt * ic * self.ratio * self.eff, current: ic.abs() * self.count, supply: supply * self.count, volts: applied, limited }
     }
     /// output torque per volt, below the limits
@@ -114,6 +120,30 @@ mod energy {
                     assert!(spare <= (o.current / mo.count) * mo.count * mo.back_emf(w) * 0.25 + 1e-6, "{}: {spare} W unaccounted", m.id);
                 }
             }
+        }
+    }
+
+    /// Braking by asking for less voltage than the motor's back-EMF sends energy back to the
+    /// battery (it was billed as a draw, so every hard stop looked like a brownout), and never
+    /// more than the motion gives up.
+    #[test]
+    fn braking_returns_energy_to_the_battery() {
+        let lib = library::Library::builtin();
+        for m in &lib.motors {
+            let c = m.constants();
+            let mo = Motor::new(c.clone(), 1.0, 1.0, 1.0, 80.0, f64::INFINITY);
+            let w = 0.8 * mo.free_speed();
+            let o = mo.torque(w, 0.5 * mo.back_emf(w), 12.0);
+            assert!(o.torque < 0.0, "{}: brakes", m.id);
+            assert!(o.supply < 0.0, "{}: current goes back to the battery ({} A)", m.id, o.supply);
+            let returned = -o.supply * 12.0;
+            let absorbed = -o.torque * w;
+            let heat = (o.current / mo.count).powi(2) * c.r * mo.count;
+            assert!(returned <= absorbed - heat + 1e-6, "{}: {returned} W back from {absorbed} W, {heat} W heat", m.id);
+            // pushing against the motion (plugging, with no current limit to stop it) is a draw;
+            // with a stator limit the controller can't get there: it brakes regeneratively
+            let plug = Motor { stator_limit: f64::INFINITY, ..mo.clone() }.torque(w, -6.0, 12.0);
+            assert!(plug.supply > 0.0, "{}: plugging draws", m.id);
         }
     }
 }

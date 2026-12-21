@@ -141,7 +141,8 @@ impl Drive {
             // battery current for the torque it gave at the speed it turned
             let i_stator = tau / (self.motor.count * self.motor.c.kt * self.motor.ratio * self.motor.eff).max(1e-9);
             let eb = w * self.motor.ratio / self.motor.c.kv;
-            let sup = (i_stator * (eb + i_stator / self.motor.count * self.motor.c.r) / bus.max(1.0)).abs();
+            // signed: a wheel slowing the robot sends current back to the battery
+            let sup = i_stator * (eb + i_stator / self.motor.count * self.motor.c.r) / bus.max(1.0);
             let md = &mut self.modules[ct.i];
             md.w = w; md.slip = ct.slip; md.supply = sup;
             isum += sup;

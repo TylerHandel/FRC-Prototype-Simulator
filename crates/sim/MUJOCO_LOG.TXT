@@ -1,0 +1,10 @@
+WARNING Mon Dec 21 23:48:17 2026: Nan, Inf or huge value in QVEL at DOF 0. The simulation is unstable. Time = 0.0050.
+
+WARNING Mon Dec 21 23:50:04 2026: Nan, Inf or huge value in QVEL at DOF 0. The simulation is unstable. Time = 0.0050.
+
+WARNING Mon Dec 21 23:53:59 2026: Nan, Inf or huge value in QVEL at DOF 0. The simulation is unstable. Time = 0.0050.
+
+WARNING Mon Dec 21 23:54:09 2026: Nan, Inf or huge value in QVEL at DOF 0. The simulation is unstable. Time = 0.0050.
+
+WARNING Mon Dec 21 23:54:17 2026: Nan, Inf or huge value in QVEL at DOF 0. The simulation is unstable. Time = 0.0050.
+

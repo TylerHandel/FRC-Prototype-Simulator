@@ -6,7 +6,7 @@
 //! `f = k_A w (4/3) sqrt(2 R_eff) d^1.5`. A piece that gives too (an inflated ball, foam) takes its
 //! share of the depth, so the two forces match. Friction is a bristle that stretches with slip and
 //! lets go at `mu_static f`, sliding at `mu_sliding f` until the slip stops.
-use crate::piece::{Law, PieceKind};
+use crate::piece::{Law, PieceKind, Shape};
 use model::math::*;
 use model::{RollerKind, V3};
 use std::collections::HashMap;
@@ -29,7 +29,9 @@ pub struct RollerSurface {
 }
 
 impl RollerSurface {
-    pub fn slices_for(width: f64) -> usize { ((width / 0.0125).ceil() as usize).clamp(1, 24) }
+    /// Slices about 12.5 mm wide (up to 48 of them, 0.6 m): what a wheel's tread does across its
+    /// width, and enough to follow a ball's patch (`PieceKind::force` integrates across each).
+    pub fn slices_for(width: f64) -> usize { ((width / 0.0125).ceil() as usize).clamp(1, 48) }
 }
 
 /// Where the roller is now.
@@ -125,7 +127,22 @@ pub fn roller_piece(
         let key = (roller_key, (3 * s) as u16, piece_key);
         let clear = |bristles: &mut Bristles| { for i in 0..3 { bristles.remove(&(roller_key, key.1 + i, piece_key)); } };
         let t = (s as f64 + 0.5) / n as f64 - 0.5;
-        let c = add(rs.center, scale(rs.axis, t * surf.width));
+        let mid = add(rs.center, scale(rs.axis, t * surf.width));
+        // the slice's middle along the axis, from the piece's centre
+        let along = dot(sub(mid, ps.pos), rs.axis);
+        // a slice the piece can't reach along the axis: nothing to work out
+        if along.abs() > 0.5 * w + kind.bound() { clear(bristles); continue; }
+        // A ball is worked out at the slice's point nearest its centre, so a slice whose edge
+        // reaches the ball's patch counts (`PieceKind::force` integrates over the slice); its
+        // squeeze at the slice's middle is less by (along^2 - near^2)/2r.
+        let (c, to_mid) = match kind.shape {
+            Shape::Sphere { r } => {
+                let inside = along.clamp(-0.5 * w, 0.5 * w);
+                let near = along - inside;
+                (sub(mid, scale(rs.axis, inside)), (along * along - near * near) / (2.0 * r))
+            }
+            _ => (mid, 0.0),
+        };
         // the direction from the slice's centre to the piece, across the roller's axis
         let cl = ps.to_local(c);
         let g = ps.dir_to_world(kind.grad_local(cl));
@@ -172,7 +189,7 @@ pub fn roller_piece(
                 let (mut lo, mut hi) = (0.0, depth);
                 for _ in 0..32 {
                     let m = 0.5 * (lo + hi);
-                    if fw(m) > kind.force(depth - m, w, r_eff, surf.radius) { hi = m; } else { lo = m; }
+                    if fw(m) > kind.force(depth - m - to_mid, w, r_eff, surf.radius, along) { hi = m; } else { lo = m; }
                 }
                 0.5 * (lo + hi)
             }
@@ -182,7 +199,7 @@ pub fn roller_piece(
         let point = sub(rim, scale(nrm, dw));
         // the wheel and the piece in series
         let kw = 1.5 * f_static / dw.max(1e-6);
-        let kpiece = match kind.law { Law::Rigid => f64::INFINITY, _ => { let dp = (depth - dw).max(1e-6); (kind.force(dp * 1.01, w, r_eff, surf.radius) - kind.force(dp, w, r_eff, surf.radius)) / (0.01 * dp) } };
+        let kpiece = match kind.law { Law::Rigid => f64::INFINITY, _ => { let dp = (depth - dw).max(1e-6); (kind.force(dp * 1.01 - to_mid, w, r_eff, surf.radius, along) - kind.force(dp - to_mid, w, r_eff, surf.radius, along)) / (0.01 * dp) } };
         let k = 1.0 / (1.0 / kw.max(1.0) + 1.0 / kpiece.max(1.0));
         // Integrate the pressure footprint on a curved piece. Each station has its
         // own surface normal, moment arm and tangential spring as the tread wraps.

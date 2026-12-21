@@ -47,16 +47,21 @@ pub fn profile_step(p: f64, v: f64, goal: f64, vmax: f64, amax: f64, dt: f64) ->
 }
 
 /// Volts for a joint drive.
+/// `target` is volts (Voltage), a speed (Velocity) or a position (Position, Ideal).
 pub fn joint_volts(c: &Control, st: &mut State, target: f64, pl: &Plant, m: &Motor, dt: f64) -> f64 {
-    let target = match pl.range { Some([lo, hi]) => target.clamp(lo, hi), None => target };
+    // a position target stays inside the joint's travel (volts and speeds aren't positions)
+    let in_travel = |t: f64| match pl.range { Some([lo, hi]) => t.clamp(lo, hi), None => t };
     let gain = m.gain().max(1e-9);
     match *c {
         Control::Voltage => target,
         Control::Velocity { kp, ki, ks, kv } => {
             st.integral = (st.integral + (target - pl.qd) * dt).clamp(-10.0, 10.0);
-            kv * target + ks * target.signum() + kp * (target - pl.qd) + ki * st.integral
+            // kS pushes the way it's asked to go, and not at all when asked to stand still
+            let sign = if target == 0.0 { 0.0 } else { target.signum() };
+            kv * target + ks * sign + kp * (target - pl.qd) + ki * st.integral
         }
         Control::Position { kp, ki, kd, ks, kg, kv, cruise, accel } => {
+            let target = in_travel(target);
             if !st.started { st.prof_pos = pl.q; st.prof_vel = pl.qd; st.started = true; }
             let (sp, sv) = if cruise > 0.0 && accel > 0.0 {
                 let (p, v) = profile_step(st.prof_pos, st.prof_vel, target, cruise, accel, dt);
@@ -69,6 +74,7 @@ pub fn joint_volts(c: &Control, st: &mut State, target: f64, pl: &Plant, m: &Mot
             kp * e + ki * st.integral + kd * (sv - pl.qd) + ks * sv.signum() * (sv.abs() > 1e-4) as i32 as f64 + grav + kv * sv
         }
         Control::Ideal => {
+            let target = in_travel(target);
             if !st.started { st.prof_pos = pl.q; st.prof_vel = pl.qd; st.started = true; }
             let bus = pl.bus.max(1.0);
             let vmax = 0.85 * m.free_speed() * bus / 12.0;

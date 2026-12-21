@@ -43,6 +43,68 @@ fn m0_gate_geared_lift_matches_spike() {
     assert!(peak - 1.0 < 0.005, "overshoot {} m", peak - 1.0);
 }
 
+/// The geared lift above, its carriage starting `initial` up, with `control`.
+fn lift_project(control: Control, initial: f64) -> (Project, Id) {
+    let mut p = Project::new("lift");
+    let r = &mut p.robot;
+    r.drivetrain = None;
+    stiff_battery(r);
+    let id = r.id();
+    r.links.push(Link { id, name: "carriage".into(), shapes: vec![Shape { name: "c".into(), kind: ShapeKind::Box { size: [0.2, 0.2, 0.1] }, pose: Pose::at([0.0, 0.0, 0.5]), color: None, role: ShapeRole::Body }],
+        parts: vec![], mass: Some(8.0), color: String::new(), collision: Collision::None, material: None });
+    let j = r.id();
+    r.joints.push(Joint { id: j, name: "lift".into(), kind: JointKind::Slide, parent: CHASSIS, child: id, anchor: [0.0, 0.0, 0.5], axis: [0.0, 0.0, 1.0],
+        range: Some([0.0, 1.5]), initial, damping: 0.0, friction: 0.0, follows: None, spring: None, source: String::new() });
+    let d = r.id();
+    r.drives.push(Drive { id: d, name: "lift".into(), motor: "kraken-x60".into(), count: 2, ratio: 10.0, efficiency: 1.0, stator_limit: 40.0, supply_limit: 1e9,
+        target: DriveTarget::Joint { joint: j, spool_radius: 0.0222 }, control, brake: true });
+    (p, d)
+}
+
+/// A lift on plain volts, or on a speed loop, rests at 0 V when no button runs it. (Both were
+/// handed the joint's starting position: 0.5 m became 0.5 V, which drove the carriage into its
+/// top stop at the current limit; on the speed loop 0.5 m/s.)
+#[test]
+fn volts_and_speed_loops_rest_when_nothing_is_held() {
+    let lib = Library::builtin();
+    for control in [Control::Voltage, Control::Velocity { kp: 2.0, ki: 0.0, ks: 0.3, kv: 0.0 }] {
+        let (p, _) = lift_project(control.clone(), 0.5);
+        let mut w = World::new(&p, &lib, Scene::bench()).unwrap();
+        let mut top: f64 = 0.0;
+        while w.time < 1.0 { w.step(); top = top.max(w.snapshot().drives[0].position); }
+        let s = w.snapshot();
+        println!("{control:?}: highest {top:.3} m, now {:.3} m, {:.1} A", s.drives[0].position, s.drives[0].current);
+        assert!(top < 0.5 + 0.002, "{control:?} doesn't climb by itself ({top} m)");
+        // in brake mode it sinks slowly, the shorted motor holding the carriage's weight (about
+        // 9 A for 8 kg); before, it sat at the top stop at the 40 A limit
+        assert!(s.drives[0].position < 0.5 && s.drives[0].position > 0.3, "{control:?} sinks slowly in brake mode ({} m)", s.drives[0].position);
+        assert!(s.drives[0].current < 15.0, "{control:?} isn't pushing ({} A)", s.drives[0].current);
+    }
+}
+
+/// Jogging a position-controlled lift and letting go holds it where it was let go. (It used to
+/// head back to the old target at full effort, from a stale profile.)
+#[test]
+fn a_jog_let_go_holds_where_it_is() {
+    let lib = Library::builtin();
+    let control = Control::Position { kp: 60.0, ki: 0.0, kd: 4.0, ks: 0.0, kg: 0.25, kv: 0.0, cruise: 1.0, accel: 4.0 };
+    let (p, d) = lift_project(control, 0.2);
+    let mut w = World::new(&p, &lib, Scene::bench()).unwrap();
+    w.cmd.targets.insert(d, 0.2);
+    while w.time < 0.3 { w.step(); }
+    w.cmd.run.insert(d, 4.0);
+    while w.time < 0.6 { w.step(); }
+    w.cmd.run.remove(&d);
+    let let_go = w.snapshot().drives[0].position;
+    let mut lowest = let_go;
+    while w.time < 1.6 { w.step(); lowest = lowest.min(w.snapshot().drives[0].position); }
+    let end = w.snapshot().drives[0].position;
+    println!("jogged to {let_go:.3} m, lowest after {lowest:.3} m, end {end:.3} m");
+    assert!(let_go > 0.3, "the jog moved it ({let_go} m)");
+    assert!((end - let_go).abs() < 0.05, "holds near where it was let go: {end} vs {let_go} m");
+    assert!(lowest > let_go - 0.05, "doesn't drop back toward the old target ({lowest} m)");
+}
+
 fn intake_project(wheel: &str, height_in: f64) -> Project {
     let mut p = Project::new("intake");
     p.robot.drivetrain = None;
@@ -106,6 +168,49 @@ fn m1_gate_converges_with_step_size() {
         assert!((t - out[0].1).abs() < 0.02, "entry time {t} vs {}", out[0].1);
         assert!((pk / out[0].2 - 1.0).abs() < 0.1, "peak squeeze {pk} vs {}", out[0].2);
     }
+}
+
+/// A roller with no motor is an idler: a piece rolled into it turns it. (It used to stay locked,
+/// a brake with a friction of about 1 that jammed pieces a free roller would pass.)
+#[test]
+fn an_idler_roller_is_turned_by_the_piece() {
+    let lib = Library::builtin();
+    let mut p = intake_project("am-compliant-4in-35a", 6.0);
+    let shaft = p.robot.shafts[0].id;
+    p.robot.drives.retain(|d| d.target != model::DriveTarget::Shaft { shaft });
+    p.bench.speed = 2.0;
+    let mut scene = Scene::bench();
+    let probe = World::new(&p, &lib, scene.clone()).unwrap();
+    let (_, rmax) = probe.roller_x_range().unwrap();
+    drop(probe);
+    scene.pieces.push(sim::bench::spawn(&p, &lib, rmax, &mut sim::bench::Rng::new(1)).unwrap());
+    let mut w = World::new(&p, &lib, scene).unwrap();
+    let mut fastest: f64 = 0.0;
+    while w.time < 1.0 {
+        w.step();
+        fastest = fastest.max(w.roller_speed(shaft).abs());
+    }
+    println!("idler: fastest {fastest:.1} rad/s");
+    assert!(fastest > 5.0, "the piece turns the idler ({fastest} rad/s)");
+    assert!(fastest.is_finite() && fastest < 2.0 * 2.0 / 0.0508 * 1.5, "and not faster than the piece could drive it ({fastest} rad/s)");
+}
+
+/// A blow-up is reported, not hidden: MuJoCo resets a model whose numbers go bad, which put the
+/// robot back at its start with every check still passing.
+#[test]
+fn a_blow_up_is_reported_not_reset_away() {
+    let lib = Library::builtin();
+    let p = intake_project("am-compliant-4in-35a", 6.0);
+    let mut scene = Scene::bench();
+    scene.pieces.push(sim::bench::spawn(&p, &lib, 0.5, &mut sim::bench::Rng::new(1)).unwrap());
+    let mut w = World::new(&p, &lib, scene).unwrap();
+    for _ in 0..10 { w.step(); }
+    assert!(w.engine.finite());
+    // the piece's free joint (the bench robot is welded down: the only joint)
+    w.engine.set_qd(0, f64::NAN);
+    w.step();
+    assert!(!w.engine.finite(), "a NaN speed is a blow-up, even after MuJoCo resets the model");
+    assert!(w.warnings.iter().any(|m| m.contains("blew up")));
 }
 
 /// Concept (M2): driving onto a CORAL with the intake running picks it up, holds it, lets it go.

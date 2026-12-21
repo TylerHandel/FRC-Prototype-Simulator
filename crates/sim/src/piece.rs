@@ -175,8 +175,12 @@ impl PieceKind {
     /// Force a slice of a hard surface (width `w`, relative radius of curvature `r_eff`) takes to
     /// push `d` into the piece, and the piece's own share of the stiffness. Rigid pieces give
     /// nothing (infinite).
-    pub fn force(&self, d: f64, w: f64, r_eff: f64, r_roller: f64) -> f64 {
-        if d <= 0.0 { return 0.0; }
+    /// `along` is where the slice's middle is along the roller's axis, from the piece's centre:
+    /// a ball's squeeze falls off as y^2/2r across the slice, so it matters for wide slices.
+    /// For a ball `d` is the depth at the slice's middle, below zero when only the slice's edge
+    /// reaches the ball's patch.
+    pub fn force(&self, d: f64, w: f64, r_eff: f64, r_roller: f64, along: f64) -> f64 {
+        if d <= 0.0 && !matches!(self.law, Law::Foam { .. }) { return 0.0; }
         match self.law {
             Law::Rigid => f64::INFINITY,
             Law::Inflated { pressure, skin } => {
@@ -184,16 +188,17 @@ impl PieceKind {
                 pressure * w * 2.0 * (2.0 * r_eff * d).sqrt() + skin * w * d
             }
             Law::Foam { k0, xc } => {
-                // a plate pressing d into the ball squeezes it as two plates would by 2d; a slice
-                // covers its share of the patch, and a curved roller presses less than a plate
-                // (rebuilt-sim-native mechanism.rs `foam` and `curvature`)
-                let s = 2.0 * d;
-                let plate = k0 * xc * ((s / xc).min(6.0).exp() - 1.0);
+                // A plate pressing d into the ball squeezes it as two plates would by 2d (the
+                // measured law, `plate_force`). A slice of a roller is a strip of that plate: the
+                // strips across the round patch, each pressing by its own depth, have to add up
+                // to the plate's force. That holds when a strip carries f(u) per metre of width
+                // at depth u (below), the solution of the sum as an Abel equation. A slice of
+                // width w at depth d carries f over the part of the patch it covers (the depth
+                // falls off as y^2/2r across it). A curved roller presses less than a plate
+                // (rebuilt-sim-native mechanism.rs `curvature`).
                 let r = match self.shape { Shape::Sphere { r } => r, _ => r_eff };
-                let patch = 2.0 * (2.0 * r * d).sqrt();
-                let share = (w / patch.max(1e-6)).min(1.0);
                 let curv = if r_roller.is_finite() { (r_roller / (r + r_roller)).sqrt() } else { 1.0 };
-                plate * share * curv
+                foam_strip(k0, xc, r, d, w, along) * curv
             }
         }
     }
@@ -256,8 +261,8 @@ impl PieceKind {
                 format!("<inertial pos=\"0 0 0\" mass=\"{m}\" diaginertia=\"{ixx} {ixx} {izz}\"/>")
             }
             Shape::Sphere { r } if !matches!(self.law, Law::Rigid) => {
-                // a hollow ball
-                let i = 2.0 / 3.0 * self.mass * r * r;
+                // a playground ball is a shell; a foam ball (FUEL) is solid all through
+                let i = if matches!(self.law, Law::Inflated { .. }) { 2.0 / 3.0 } else { 0.4 } * self.mass * r * r;
                 format!("<inertial pos=\"0 0 0\" mass=\"{}\" diaginertia=\"{i} {i} {i}\"/>", self.mass)
             }
             _ => String::new(),
@@ -268,9 +273,93 @@ impl PieceKind {
     }
 }
 
+/// The force a strip of a flat plate, `w` wide, takes to press `d` (at the strip's middle) into
+/// a foam ball of radius `r` whose plate law is k0*xc*(e^(2d/xc)-1); the strip's middle is
+/// `along` from the ball's centre. Per metre of width at depth u a strip carries
+/// f(u) = k0*xc*sqrt(b)*e^(bu)*erf(sqrt(bu))/sqrt(2*pi*r), b = 2/xc, so that the strips across a
+/// whole patch (u = D - y^2/2r) add up to the plate law exactly, however wide they are. With
+/// y = sqrt(2rD)*sin(t) the integral over the strip is smooth: 8 Gauss points are plenty.
+fn foam_strip(k0: f64, xc: f64, r: f64, d: f64, w: f64, along: f64) -> f64 {
+    // the deepest point, straight across from the ball's centre, and the patch's half-width
+    let deepest = d + along * along / (2.0 * r);
+    if deepest <= 0.0 || w <= 0.0 { return 0.0; }
+    let b = 2.0 / xc;
+    let f = |u: f64| { let bu = (b * u.max(0.0)).min(6.0); k0 * xc * b.sqrt() * bu.exp() * erf(bu.sqrt()) / (2.0 * std::f64::consts::PI * r).sqrt() };
+    let a = (2.0 * r * deepest).sqrt();
+    let t0 = ((along - 0.5 * w) / a).clamp(-1.0, 1.0).asin();
+    let t1 = ((along + 0.5 * w) / a).clamp(-1.0, 1.0).asin();
+    if t1 <= t0 { return 0.0; }
+    const X: [f64; 4] = [0.1834346424956498, 0.5255324099163290, 0.7966664774136267, 0.9602898564975363];
+    const W: [f64; 4] = [0.3626837833783620, 0.3137066458778873, 0.2223810344533745, 0.1012285362903763];
+    // the integrand peaks at the deepest point: a panel either side of it
+    let panels: &[(f64, f64)] = if t0 < 0.0 && t1 > 0.0 { &[(t0, 0.0), (0.0, t1)] } else { &[(t0, t1)] };
+    let mut sum = 0.0;
+    for &(lo, hi) in panels {
+        let (mid, half) = (0.5 * (lo + hi), 0.5 * (hi - lo));
+        for (x, wt) in X.iter().zip(W) {
+            for t in [mid - half * x, mid + half * x] {
+                let c = t.cos();
+                sum += wt * f(deepest * c * c) * c * half;
+            }
+        }
+    }
+    a * sum
+}
+
+/// The error function by its series: exact to rounding for the arguments here (at most sqrt 6).
+fn erf(x: f64) -> f64 {
+    let x2 = x * x;
+    let (mut term, mut sum) = (x, x);
+    for n in 1..80 {
+        term *= -x2 / n as f64;
+        let add = term / (2 * n + 1) as f64;
+        sum += add;
+        if add.abs() <= 1e-17 * sum.abs() { break; }
+    }
+    sum * 2.0 / std::f64::consts::PI.sqrt()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn erf_matches_known_values() {
+        for (x, want) in [(0.0, 0.0), (0.1, 0.1124629160182849), (0.5, 0.5204998778130465), (1.0, 0.8427007929497149), (2.0, 0.9953222650189527), (2.449, 0.9994666230534156)] {
+            assert!((erf(x) - want).abs() < 1e-12, "erf({x}) = {} not {want}", erf(x));
+        }
+    }
+
+    /// A wide flat roller pressing a FUEL: its slices, each at its own depth, add up to the
+    /// measured plate law (the old per-slice share gave 0.62-0.80 of it, so FUEL felt about a
+    /// third too soft against rollers but right against plates).
+    #[test]
+    fn foam_slices_add_up_to_the_plate_law() {
+        let lib = library::Library::builtin();
+        let f = PieceKind::from_library(lib.piece("fuel-2026").unwrap());
+        let Shape::Sphere { r } = f.shape else { panic!() };
+        for depth_in in [0.0625, 0.125, 0.25, 0.5, 0.75] {
+            let d = depth_in * IN;
+            let plate = f.plate_force(d).unwrap();
+            // a roller's slices are at most 12.5 mm wide (`RollerSurface::slices_for`)
+            for w in [0.004, 0.0125, 0.03] {
+                // the ball's centre anywhere against the slices
+                for shift in [0.0, 0.3, 0.5] {
+                    let n = (0.4 / w) as i32;
+                    let total: f64 = (-n..=n).map(|i| {
+                        // as contact.rs does: a slice counts when its point nearest the ball's
+                        // centre is in the patch, and gives the depth at its middle
+                        let y = (i as f64 + shift) * w;
+                        let near = y - y.clamp(-0.5 * w, 0.5 * w);
+                        if d - near * near / (2.0 * r) <= 0.0 { 0.0 } else { f.force(d - y * y / (2.0 * r), w, r, f64::INFINITY, y) }
+                    }).sum();
+                    assert!((total / plate - 1.0).abs() < 1e-3, "{depth_in} in, {w} m slices, shift {shift}: {total} N vs plate {plate} N");
+                }
+            }
+            // one slice wider than the patch takes the whole plate law
+            assert!((f.force(d, 1.0, r, f64::INFINITY, 0.0) / plate - 1.0).abs() < 1e-6);
+        }
+    }
     #[test]
     fn coral_sdf_and_curvature() {
         let lib = library::Library::builtin();
@@ -297,9 +386,9 @@ mod tests {
         let Shape::Sphere { r } = f.shape else { panic!() };
         let d = 0.5 * IN;
         let patch = 2.0 * (2.0 * r * d).sqrt();
-        let force = f.force(d, patch, r, f64::INFINITY);
+        let force = f.force(d, patch, r, f64::INFINITY, 0.0);
         let want = 19.8 * LBF / IN * IN * (1f64.exp() - 1.0);
-        assert!((force / want - 1.0).abs() < 1e-9, "{force} vs {want}");
+        assert!((force / want - 1.0).abs() < 1e-6, "{force} vs {want}");
     }
 
     #[test]
@@ -307,8 +396,8 @@ mod tests {
         let lib = library::Library::builtin();
         let a = PieceKind::from_library(lib.piece("algae-2025").unwrap());
         // more squeeze, more patch, more force; about the ball's own weight at a few mm on a 1 in. strip
-        let f1 = a.force(0.002, 0.0254, 0.2, f64::INFINITY);
-        let f2 = a.force(0.008, 0.0254, 0.2, f64::INFINITY);
+        let f1 = a.force(0.002, 0.0254, 0.2, f64::INFINITY, 0.0);
+        let f2 = a.force(0.008, 0.0254, 0.2, f64::INFINITY, 0.0);
         assert!(f2 > f1 && f1 > 0.0);
     }
 }

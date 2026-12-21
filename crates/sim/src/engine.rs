@@ -179,8 +179,16 @@ impl Engine {
         Some((d, [ft[0], ft[1], ft[2]], [ft[3], ft[4], ft[5]]))
     }
 
-    /// whether every joint position is finite (a blown-up model is not)
-    pub fn finite(&self) -> bool { self.data.qpos().iter().all(|x| x.is_finite()) }
+    /// whether every joint position is finite and MuJoCo hasn't thrown a blown-up state away (it
+    /// resets the model to its start when a number goes bad, which would otherwise hide the
+    /// blow-up: a Bench throw scored from the reset state, the robot back at its start)
+    pub fn finite(&self) -> bool { self.data.qpos().iter().all(|x| x.is_finite()) && !self.blew_up() }
+    /// whether MuJoCo has found a bad position, speed or acceleration since the last reset
+    pub fn blew_up(&self) -> bool {
+        use mujoco_rs::wrappers::mj_data::MjtWarning as W;
+        let w = self.data.warning();
+        [W::mjWARN_BADQPOS, W::mjWARN_BADQVEL, W::mjWARN_BADQACC].iter().any(|&k| w[k as usize].number > 0)
+    }
 }
 
 #[cfg(test)]
