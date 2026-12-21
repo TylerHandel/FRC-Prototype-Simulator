@@ -13,7 +13,7 @@
     { "id": "wood", "name": "Plywood", "match": ["plywood", "wood", "birch"], "density": 680, "color": "#c9a46a" },
     { "id": "carbon-fiber", "name": "Carbon fiber", "match": ["carbon"], "density": 1600, "color": "#222222" },
     { "id": "eva-foam", "name": "EVA foam", "match": ["eva", "foam"], "density": 100, "color": "#555555" },
-    { "id": "pool-noodle", "name": "Bumper (pool noodle and fabric)", "match": ["bumper"], "density": 60, "color": "#c03a2b" },
+    { "id": "pool-noodle", "name": "Bumper (pool noodle and fabric)", "match": ["pool noodle", "noodle", "bumper foam"], "density": 60, "color": "#c03a2b" },
     { "id": "rubber", "name": "Rubber", "match": ["rubber", "nitrile", "neoprene", "silicone", "urethane"], "density": 1150, "color": "#2b2b2b" }
   ],
   "treads": [

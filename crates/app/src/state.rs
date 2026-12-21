@@ -183,13 +183,21 @@ impl AppState {
         } else { Selection::Robot };
     }
     fn save_pending(&mut self) -> bool {
-        if self.dir.is_some() && self.doc.dirty {
+        if self.doc.dirty {
             self.save();
             return !self.doc.dirty;
         }
         true
     }
+    /// Saves the project. One that was edited before it had a folder (the robot the app opens
+    /// with) gets one now, under the projects folder, so no work is ever lost.
     pub fn save(&mut self) {
+        if self.dir.is_none() {
+            let dir = crate::projects::fresh_dir(&self.settings.projects_dir, &self.doc.project.name);
+            self.settings.remember(&dir);
+            self.toast(format!("Saved as a new project in {}", dir.display()));
+            self.dir = Some(dir);
+        }
         let Some(d) = self.dir.clone() else { return };
         match crate::projects::save(&d, &self.doc.project) {
             Ok(()) => { self.doc.dirty = false; }

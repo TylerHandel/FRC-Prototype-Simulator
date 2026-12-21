@@ -274,7 +274,9 @@ impl Library {
     pub fn match_motor(&self, name: &str) -> Option<&Motor> { best_match(name, &self.motors, |m| &m.r#match) }
     /// The library wheel a BOM or part name means, if any.
     pub fn match_wheel(&self, name: &str) -> Option<&Wheel> { best_match(name, &self.wheels, |w| &w.r#match) }
-    pub fn match_material(&self, name: &str) -> Option<&Material> { best_match(name, &self.materials, |m| &m.r#match) }
+    /// A material from a part's name or its BOM material. A pattern has to start a word: "eva" is
+    /// EVA foam in "EVA pad" but not in "Elevator Stage 1" (that made elevators 27x too light).
+    pub fn match_material(&self, name: &str) -> Option<&Material> { best_match_words(name, &self.materials, |m| &m.r#match) }
     pub fn match_module(&self, name: &str) -> Option<&Module> { best_match(name, &self.modules, |m| &m.r#match) }
 
     /// Wheels sorted for a picker: same diameter first, then by family and durometer.
@@ -301,6 +303,21 @@ fn regex(p: &str) -> regex::Regex {
     g.entry(p.to_string()).or_insert_with(|| regex::Regex::new(p).unwrap_or_else(|_| regex::Regex::new("$^").unwrap())).clone()
 }
 
+/// `best_match` with every pattern held to the start of a word.
+fn best_match_words<'a, T>(name: &str, items: &'a [T], pats: impl Fn(&T) -> &Vec<String>) -> Option<&'a T> {
+    let lower = name.to_lowercase();
+    let mut best: Option<(&T, usize)> = None;
+    for it in items {
+        for p in pats(it) {
+            if let Some(m) = regex(&format!(r"\b(?:{p})")).find(&lower) {
+                let score = m.as_str().len() * 1000 + p.len();
+                if best.is_none_or(|(_, s)| score > s) { best = Some((it, score)); }
+            }
+        }
+    }
+    best.map(|(t, _)| t)
+}
+
 fn best_match<'a, T>(name: &str, items: &'a [T], pats: impl Fn(&T) -> &Vec<String>) -> Option<&'a T> {
     let lower = name.to_lowercase();
     let mut best: Option<(&T, usize)> = None;
@@ -319,6 +336,20 @@ fn best_match<'a, T>(name: &str, items: &'a [T], pats: impl Fn(&T) -> &Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn materials_match_whole_words() {
+        let l = Library::builtin();
+        let m = |s: &str| l.match_material(s).map(|m| m.id.as_str());
+        assert_eq!(m("Elevator Stage 1"), None, "elevator isn't EVA foam");
+        assert_eq!(m("Bumper Mount Bracket"), None, "a bumper bracket isn't pool noodle");
+        assert_eq!(m("Bumper Foam"), Some("pool-noodle"));
+        assert_eq!(m("Pool noodle"), Some("pool-noodle"));
+        assert_eq!(m("EVA pad"), Some("eva-foam"));
+        assert_eq!(m("Aluminum 6061-T6"), Some("aluminum-6061"));
+        assert_eq!(m("1/4 in Plywood"), Some("wood"));
+        assert_eq!(m("Template plate"), None, "pla only as a word");
+    }
 
     #[test]
     fn builtin_loads() {

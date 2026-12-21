@@ -39,7 +39,11 @@ impl Settings {
         if std::env::var("FPS_SHOT").is_ok() { return; }
         let d = app_dir();
         let _ = std::fs::create_dir_all(&d);
-        let _ = std::fs::write(d.join("settings.json"), serde_json::to_string_pretty(self).unwrap_or_default());
+        // a new file renamed over the old, so a crash mid-write never empties the recent list
+        let tmp = d.join("settings.json.tmp");
+        if std::fs::write(&tmp, serde_json::to_string_pretty(self).unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, d.join("settings.json"));
+        }
     }
     pub fn remember(&mut self, p: &std::path::Path) {
         self.recent.retain(|x| x != p);

@@ -27,8 +27,8 @@ pub fn show(ui: &mut Ui, st: &mut AppState, sim: &Sim) {
 
 fn robot(ui: &mut Ui, st: &mut AppState) {
     heading(ui, "Robot");
-    let mut name = st.project().name.clone();
-    if row(ui, "Name", "", |ui| ui.text_edit_singleline(&mut name).lost_focus()) && name != st.project().name {
+    let current = st.project().name.clone();
+    if let Some(name) = row(ui, "Name", "", |ui| text_field(ui, "robot name", &current, false)) {
         st.doc.edit("Rename", |p| { p.name = name.clone(); p.robot.name = name; });
     }
     let len = st.unit(Kind::Length);
@@ -77,8 +77,8 @@ fn robot(ui: &mut Ui, st: &mut AppState) {
     });
     if force != st.project().force_fidelity { st.doc.edit("Physics level", |p| p.force_fidelity = force); }
     heading(ui, "Notes");
-    let mut notes = st.project().notes.clone();
-    if ui.add(egui::TextEdit::multiline(&mut notes).desired_rows(3)).lost_focus() && notes != st.project().notes { st.doc.edit("Notes", |p| p.notes = notes); }
+    let current = st.project().notes.clone();
+    if let Some(notes) = text_field(ui, "robot notes", &current, true) { st.doc.edit("Notes", |p| p.notes = notes); }
 }
 
 fn drivetrain(ui: &mut Ui, st: &mut AppState) {
@@ -191,8 +191,7 @@ fn controls(ui: &mut Ui, st: &mut AppState) {
 fn mechanism(ui: &mut Ui, st: &mut AppState, sim: &Sim, id: Id) {
     let Some(m) = st.project().robot.mechanism(id).cloned() else { st.sel = Selection::Robot; return };
     heading(ui, &m.name);
-    let mut name = m.name.clone();
-    if row(ui, "Name", "", |ui| ui.text_edit_singleline(&mut name).lost_focus()) && name != m.name {
+    if let Some(name) = row(ui, "Name", "", |ui| text_field(ui, ("mechanism name", id), &m.name, false)) {
         st.doc.edit("Rename", |p| if let Some(m) = p.robot.mechanism_mut(id) { m.name = name; });
     }
     let mut fid = m.fidelity;
@@ -388,7 +387,9 @@ fn sensors(ui: &mut Ui, st: &mut AppState, sim: &Sim, id: Id) {
         let on = snap.as_ref().and_then(|s| s.sensors.iter().find(|y| &y.name == name)).map(|y| y.on);
         egui::CollapsingHeader::new(format!("{name}{}", match on { Some(true) => "  (broken)", Some(false) => "  (clear)", None => "" })).id_salt(("sensor", si)).show(ui, |ui| {
             let (mut f, mut t, mut n) = (*from, *to, name.clone());
-            let mut ch = row(ui, "Name", "Buttons find it by this name", |ui| ui.text_edit_singleline(&mut n).lost_focus()) && n != *name;
+            let renamed = row(ui, "Name", "Buttons find it by this name", |ui| text_field(ui, ("sensor name", si), name, false));
+            let mut ch = renamed.is_some();
+            if let Some(x) = renamed { n = x; }
             for (k, axis) in ["x (forward)", "y (left)", "z (up)"].iter().enumerate() {
                 ch |= num_row(ui, &format!("From {axis}"), "", &mut f[k], Kind::Length, &len);
             }

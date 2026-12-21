@@ -35,6 +35,22 @@ pub fn num(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, v: &mut f64,
     changed
 }
 
+/// A text box for a name or a note: what you type is kept while you type (the model's value is
+/// only read when the box isn't being edited), and the new text comes back once you press Enter
+/// or click away, if it changed. `id` must be unique on screen (the thing being named).
+pub fn text_field(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, current: &str, multiline: bool) -> Option<String> {
+    let id = ui.make_persistent_id(("text_field", id));
+    let mut text: String = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| current.to_string());
+    let edit = if multiline { egui::TextEdit::multiline(&mut text).desired_rows(3) } else { egui::TextEdit::singleline(&mut text) };
+    let resp = ui.add(edit.id(id.with("edit")));
+    if resp.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text.clone()));
+        return None;
+    }
+    ui.data_mut(|d| d.remove::<String>(id));
+    (resp.lost_focus() && text != current).then_some(text)
+}
+
 /// A labelled row: label on the left, widget on the right.
 pub fn row<R>(ui: &mut Ui, label: &str, hint: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {

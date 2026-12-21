@@ -137,9 +137,11 @@ fn tokenize(s: &str, kind: Kind) -> Result<Vec<Tok>, String> {
             let mut best: Option<&Unit> = None;
             for u in UNITS.iter().filter(|u| u.kind == kind) {
                 if rest.to_lowercase().starts_with(&u.label.to_lowercase()) && best.is_none_or(|b| u.label.len() > b.label.len()) {
-                    // a unit's label must end the word (so "m" doesn't eat "mm")
+                    // a unit's label must end the word (so "m" doesn't eat "mm"), and a label
+                    // ending in a digit must end the number too (so ":1" doesn't eat "50:14")
                     let after = rest.chars().nth(u.label.chars().count());
-                    if after.is_none_or(|a| !a.is_alphabetic()) { best = Some(u); }
+                    let ends_in_digit = u.label.chars().last().is_some_and(|l| l.is_ascii_digit());
+                    if after.is_none_or(|a| !a.is_alphabetic() && !(ends_in_digit && (a.is_ascii_digit() || a == '.'))) { best = Some(u); }
                 }
             }
             match best {
@@ -162,7 +164,39 @@ fn tokenize(s: &str, kind: Kind) -> Result<Vec<Tok>, String> {
         }
         i += 1;
     }
-    Ok(out)
+    Ok(merge(out))
+}
+
+/// How people write lengths in a shop: a fraction of whole numbers takes the unit after it
+/// ("1/2in" is half an inch, not 1 over 2 inches), and amounts written side by side add up
+/// ("2ft 3in", "2' 3\"", "2 1/2 in").
+fn merge(toks: Vec<Tok>) -> Vec<Tok> {
+    let whole = |x: f64| x.fract() == 0.0;
+    let mut out: Vec<Tok> = Vec::with_capacity(toks.len());
+    let mut i = 0;
+    while i < toks.len() {
+        if let (Some(Tok::Num(a, None)), Some(Tok::Op('/')), Some(Tok::Num(b, Some(u)))) = (toks.get(i), toks.get(i + 1), toks.get(i + 2)) {
+            if whole(*a) && whole(*b) && *b != 0.0 {
+                out.push(Tok::Num(a / b, Some(*u)));
+                i += 3;
+                continue;
+            }
+        }
+        out.push(toks[i].clone());
+        i += 1;
+    }
+    let mut joined: Vec<Tok> = Vec::with_capacity(out.len());
+    for t in out {
+        if let (Some(Tok::Num(x, ux)), Tok::Num(y, Some(uy))) = (joined.last().cloned(), &t) {
+            // a bare number next to one with a unit is in that unit ("2 1/2 in")
+            let sx = ux.unwrap_or(*uy);
+            joined.pop();
+            joined.push(Tok::Num(x * sx + y * uy, Some(1.0)));
+            continue;
+        }
+        joined.push(t);
+    }
+    joined
 }
 
 struct Parser { toks: Vec<Tok>, i: usize, kind: Kind, default: f64 }
@@ -250,6 +284,29 @@ mod tests {
         let rpm = parse("6000rpm", Kind::AngularSpeed, unit(Kind::AngularSpeed, "rad/s").unwrap()).unwrap();
         assert!((rpm - 6000.0 * RPM).abs() < 1e-9);
         assert!(parse("3 parsecs", Kind::Length, unit(Kind::Length, "m").unwrap()).is_err());
+    }
+
+    #[test]
+    fn shop_fractions_ratios_and_feet_and_inches() {
+        let inch = |s: &str| len(s) / IN;
+        // a fraction takes the unit after it: half an inch, not 1 over 2 inches (it was 39x off)
+        assert!((inch("1/2in") - 0.5).abs() < 1e-12);
+        assert!((inch("3/8\"") - 0.375).abs() < 1e-12);
+        assert!((inch("7/8 in") - 0.875).abs() < 1e-12);
+        assert!((inch("2 1/2 in") - 2.5).abs() < 1e-12);
+        assert!((inch("2ft 3in") - 27.0).abs() < 1e-12);
+        assert!((inch("2' 3\"") - 27.0).abs() < 1e-12);
+        assert!((inch("1/2in + 1/4in") - 0.75).abs() < 1e-12);
+        // in millimetres mode, half an inch is still half an inch
+        let mm = parse("1/2in", Kind::Length, unit(Kind::Length, "mm").unwrap()).unwrap();
+        assert!((mm - 0.0127).abs() < 1e-12);
+        // ratios whose second number starts with 1
+        let ratio = |s: &str| parse(s, Kind::Ratio, unit(Kind::Ratio, ":1").unwrap()).unwrap();
+        assert!((ratio("50:14") - 50.0 / 14.0).abs() < 1e-12);
+        assert!((ratio("60:12") - 5.0).abs() < 1e-12);
+        assert!((ratio("3:1.5") - 2.0).abs() < 1e-12);
+        assert!((ratio("30:1") - 30.0).abs() < 1e-12);
+        assert!((ratio("12:1") - 12.0).abs() < 1e-12);
     }
 
     #[test]

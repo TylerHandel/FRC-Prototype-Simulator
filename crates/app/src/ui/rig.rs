@@ -324,7 +324,7 @@ fn review(ui: &mut Ui, st: &mut AppState) {
     egui::CollapsingHeader::new(format!("Links ({})", prop.links.len())).default_open(true).show(ui, |ui| {
         for (i, l) in prop.links.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                ui.colored_label(color32(LINK_COLORS[i % LINK_COLORS.len()]), "â– ");
+                ui.colored_label(color32(LINK_COLORS[i % LINK_COLORS.len()]), "■");
                 changed |= ui.text_edit_singleline(&mut l.name).changed();
                 ui.label(RichText::new(format!("{} parts", l.parts.len())).color(MUTED));
             });

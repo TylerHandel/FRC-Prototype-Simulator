@@ -32,6 +32,7 @@ impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(EguiPrimaryContextPass, ui)
             .add_systems(Update, (sync_sim, autosave, rig::poll_import, bench::poll))
+            .add_systems(Last, save_on_close)
             .add_systems(Startup, |mut st: ResMut<AppState>| {
                 // reopen what was open before an update restarted the app
                 if let Some(last) = st.settings.recent.first().cloned() {
@@ -84,9 +85,19 @@ fn sync_sim(mut st: ResMut<AppState>, sim: Res<Sim>, mut last_ws: Local<Option<W
     *last_ws = Some(st.ws);
 }
 
+/// Closing the window (or quitting) saves first: autosave runs every few seconds, and the last
+/// few seconds' edits shouldn't be lost.
+fn save_on_close(mut closes: MessageReader<bevy::window::WindowCloseRequested>, mut exits: MessageReader<AppExit>, mut st: ResMut<AppState>) {
+    let closing = closes.read().count() + exits.read().count() > 0;
+    if closing && st.doc.dirty {
+        st.save();
+        st.settings.save();
+    }
+}
+
 fn autosave(mut st: ResMut<AppState>, time: Res<Time>) {
     st.autosave_t += time.delta_secs_f64();
-    if st.doc.dirty && st.autosave_t > 3.0 && st.dir.is_some() { st.save(); st.autosave_t = 0.0; }
+    if st.doc.dirty && st.autosave_t > 3.0 { st.save(); st.autosave_t = 0.0; }
     for t in &mut st.toasts { t.1 -= time.delta_secs_f64(); }
     st.toasts.retain(|t| t.1 > 0.0);
 }
@@ -183,7 +194,9 @@ fn ui(
                 egui::ScrollArea::vertical().id_salt("right_scroll").show(ui, |ui| match ws {
                     Workspace::Bench => bench::right(ui, st, &sim),
                     Workspace::Analyze => analyze::right(ui, st, &sim),
-                    _ => inspect::show(ui, st, &sim),
+                    // each selection gets its own ids, so a half-typed number can't be committed to
+                    // the next thing clicked
+                    _ => { let sel = format!("{:?}", st.sel); ui.push_id(sel, |ui| inspect::show(ui, st, &sim)); }
                 });
             }).response.rect.width();
             bottom = egui::Panel::bottom("bottom").default_size(210.0).min_size(170.0).resizable(true).show(&mut root, |ui| match ws {
@@ -222,9 +235,14 @@ fn ui(
 fn shortcuts(ctx: &egui::Context, st: &mut AppState, sim: &Sim) {
     let typing = ctx.egui_wants_keyboard_input();
     ctx.input_mut(|i| {
-        if i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z) { st.doc.undo(); }
-        if i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y) || i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z) { st.doc.redo(); }
-        if i.consume_key(egui::Modifiers::COMMAND, egui::Key::S) { st.save(); st.toast("Saved"); }
+        // while typing in a box, Ctrl+Z belongs to the box (egui undoes the text)
+        if !typing && i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z) { st.doc.undo(); }
+        if !typing && (i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y) || i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z)) { st.doc.redo(); }
+        if i.consume_key(egui::Modifiers::COMMAND, egui::Key::S) {
+            let had_folder = st.dir.is_some();
+            st.save();
+            if had_folder && !st.doc.dirty { st.toast("Saved"); }
+        }
         if i.consume_key(egui::Modifiers::COMMAND, egui::Key::K) { st.palette_open = true; st.palette_query.clear(); }
         if !typing {
             if i.consume_key(egui::Modifiers::NONE, egui::Key::P) {
@@ -247,24 +265,35 @@ fn update_notice(ui: &mut egui::Ui, st: &mut AppState, up: &UpdateStatus, countd
         ui.label(RichText::new(up.text()).color(MUTED).size(11.5));
         return;
     };
-    // safe to restart by itself: saved, no sweep running, no match on
-    let in_match = sim.shared.lock().map(|s| s.kind == SceneKind::Field && s.playing).unwrap_or(false) && st.ws == Workspace::Field;
-    let safe = !st.doc.dirty && st.bench.running.is_none() && st.bench.sweep_running.is_none() && !in_match && st.import.busy.is_none();
+    // Restart by itself only from Home (nothing in hand), once. Elsewhere, offer the button: the
+    // update also applies by itself the next time the app starts (Velopack's auto-apply), so a
+    // student mid test-drive or mid-edit is never restarted under their hands.
+    let failed = up.text().starts_with("update failed");
+    let safe = st.ws == Workspace::Home && st.bench.running.is_none() && st.bench.sweep_running.is_none() && st.import.busy.is_none() && !failed;
     let restart = |st: &mut AppState| {
         st.save();
         st.settings.workspace = st.ws.key().into();
         st.settings.save();
         crate::update::apply(up);
     };
+    if failed {
+        countdown.0 = None;
+        ui.label(RichText::new(format!("{}: close and reopen the app to update to v{v}", up.text())).color(WARN));
+        return;
+    }
     if safe {
         let t = countdown.0.get_or_insert(crate::update::NOTICE);
+        let before = *t;
         *t -= time.delta_secs();
-        if *t <= 0.0 { restart(st); }
-        if ui.button(RichText::new(format!("Updating to v{v} in {:.0}s (click to restart now)", t.ceil())).color(GOOD)).clicked() { restart(st); }
+        // the moment it reaches zero, not every frame after (a failed apply would loop)
+        if before > 0.0 && *t <= 0.0 { restart(st); }
+        if ui.button(RichText::new(format!("Updating to v{v} in {:.0}s (click to restart now)", t.max(0.0).ceil())).color(GOOD)).clicked() { restart(st); }
     } else {
         countdown.0 = None;
-        if ui.button(RichText::new(format!("Restart to update to v{v}")).color(GOOD)).on_hover_text("Saves your project and reopens it after").clicked() { restart(st); }
+        if ui.button(RichText::new(format!("v{v} is ready: restart to update")).color(GOOD))
+            .on_hover_text("Saves your project and reopens it. Or keep working: the update installs itself the next time the app starts.").clicked() { restart(st); }
     }
+    let _ = sim;
 }
 
 fn view_overlay(ctx: &egui::Context, st: &mut AppState, sim: &Sim, rect: egui::Rect, orbit: &mut Orbit) {
