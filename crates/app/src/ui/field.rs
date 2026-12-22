@@ -25,7 +25,7 @@ pub fn left(ui: &mut Ui, st: &mut AppState, sim: &Sim) {
     }
     ui.horizontal(|ui| {
         let tip = g.as_ref().map_or(String::new(), |g| format!("{:.0} s autonomous, then {:.0} s teleop. Points count from now.", g.timing.auto, g.timing.teleop));
-        if ui.button(RichText::new("Start a match").strong()).on_hover_text(tip).clicked() { sim.send(Msg::Reset); sim.send(Msg::StartMatch); }
+        if ui.button(RichText::new("Start a match").strong()).on_hover_text(tip).clicked() { st.match_pending = true; }
         if ui.button("Back to the start").clicked() { sim.send(Msg::Reset); }
     });
     ui.checkbox(&mut st.settings.field_relative, "Field-relative driving").on_hover_text("W drives away from the driver station, whichever way the robot faces");

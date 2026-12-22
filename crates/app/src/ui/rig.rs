@@ -115,6 +115,11 @@ fn load_cad(commands: &mut Commands, cad: Option<ResMut<CadMeshes>>, st: &AppSta
                 let k = format!("{} {}", dir.join(&src.cadpack).display(), src.imported);
                 if cad.as_ref().is_some_and(|c| c.key == k) { return; }
                 owned = Cadpack::load(&dir.join(&src.cadpack)).ok();
+                if owned.is_none() {
+                    // a missing or broken cadpack: remember that, rather than reading it every frame
+                    commands.insert_resource(CadMeshes { rev: cad.map_or(1, |c| c.rev + 1), key: k, ..default() });
+                    return;
+                }
                 (owned.as_ref(), src.to_robot, k, false)
             }
             _ => {
@@ -150,14 +155,15 @@ const LINK_COLORS: [&str; 10] = ["#9aa3ad", "#4f8fd6", "#e2a03f", "#3fae6a", "#d
 /// Checks on the import running in the background, and keeps the CAD's meshes current.
 pub fn poll_import(mut commands: Commands, mut st: ResMut<AppState>, cad: Option<ResMut<CadMeshes>>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     let mut done = None;
-    let msgs: Vec<Msg> = st.import.busy.as_ref().and_then(|rx| rx.lock().ok().map(|r| r.try_iter().collect())).unwrap_or_default();
-    {
-        for m in msgs {
-            match m {
-                Msg::Progress(f, s) => { st.import.fraction = f; st.import.progress = s; }
-                Msg::Done(r) => { done = Some(r); }
-            }
+    let (msgs, ended) = st.import.busy.as_ref().map(super::drain).unwrap_or_default();
+    for m in msgs {
+        match m {
+            Msg::Progress(f, s) => { st.import.fraction = f; st.import.progress = s; }
+            Msg::Done(r) => { done = Some(r); }
         }
+    }
+    if done.is_none() && ended {
+        done = Some(Err("The import stopped with an error before it finished. Try again; if it happens again, try the STEP route or a smaller assembly.".into()));
     }
     if let Some(r) = done {
         st.import.busy = None;

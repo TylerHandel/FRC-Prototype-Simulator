@@ -82,6 +82,8 @@ pub struct AppState {
     pub new_name: String,
     pub palette_open: bool,
     pub palette_query: String,
+    /// a match to start once the field is loaded (a fresh field, the robot at its start)
+    pub match_pending: bool,
     pub import: crate::ui::rig::ImportUi,
     /// seconds since the last autosave
     pub autosave_t: f64,
@@ -103,7 +105,7 @@ impl AppState {
         AppState {
             doc: Doc::new(Project::new("My robot")), lib, dir: None, ws, sel: Selection::Robot, settings, toasts: vec![], bench: BenchUi { throws: 5, rows: vec![(0, "0.5, 1, 1.5, 2".into())], ..Default::default() },
             view: ViewOpts { com: true, contacts: true, zones: true, axes: true, follow: false }, sim_rev: u64::MAX, new_name: String::new(),
-            palette_open: false, palette_query: String::new(), assembly: Default::default(), import: Default::default(), autosave_t: 0.0,
+            palette_open: false, palette_query: String::new(), match_pending: false, assembly: Default::default(), import: Default::default(), autosave_t: 0.0,
             plot_signals: vec!["Battery voltage".into(), "Battery current".into()], game: None, game_revision: 0, games: vec![], kept: vec![],
         }
     }

@@ -46,7 +46,11 @@ pub fn elevator_example() -> Project {
 pub fn starters() -> Vec<(&'static str, &'static str, Project)> {
     let mut v = vec![("Elevator, claw and ground intake", "A REEFSCAPE archetype: a two-stage elevator with a roller claw on its carriage, and an over-the-bumper CORAL intake.", elevator_example())];
     let mut p = Project::new("Arm and wrist");
-    let a = templates::add(&mut p.robot, Template::arm_default()).unwrap();
+    // the pivot low and forward enough that the stowed claw starts inside the frame perimeter and
+    // under REEFSCAPE's 42 in. starting height
+    let mut arm = Template::arm_default();
+    arm.mount.offset = [0.05, 0.0, 0.45];
+    let a = templates::add(&mut p.robot, arm).unwrap();
     let mut w = Template::wrist_default();
     w.mount.on = Some(a);
     let wid = templates::add(&mut p.robot, w).unwrap();

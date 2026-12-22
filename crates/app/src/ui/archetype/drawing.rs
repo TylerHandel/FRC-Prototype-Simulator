@@ -16,6 +16,9 @@ fn poses(r: &Robot, deployed: bool) -> HashMap<Id, Pose> {
     pose_map(r, if deployed { Preview::Deployed } else { Preview::Stowed }, None)
 }
 
+#[cfg(test)]
+pub(super) fn pose_map_for_tests(r: &Robot, preview: Preview, preset: Option<&model::Preset>) -> HashMap<Id, Pose> { pose_map(r, preview, preset) }
+
 fn pose_map(r: &Robot, preview: Preview, preset: Option<&model::Preset>) -> HashMap<Id, Pose> {
     let use_setpoints = preview == Preview::Start || preset.is_some();
     let mut values =

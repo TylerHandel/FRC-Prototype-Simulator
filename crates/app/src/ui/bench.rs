@@ -99,10 +99,14 @@ pub fn left(ui: &mut Ui, st: &mut AppState, sim: &Sim) {
 }
 
 pub fn poll(mut st: ResMut<AppState>) {
-    let got = st.bench.running.as_ref().and_then(|rx| rx.lock().ok().and_then(|r| r.try_recv().ok()));
-    if let Some(r) = got { st.bench.results = r; st.bench.running = None; }
-    let got = st.bench.sweep_running.as_ref().and_then(|rx| rx.lock().ok().and_then(|r| r.try_recv().ok()));
-    if let Some(r) = got { st.bench.sweep = r; st.bench.sweep_running = None; }
+    if let Some((mut got, ended)) = st.bench.running.as_ref().map(super::drain) {
+        if let Some(r) = got.pop() { st.bench.results = r; st.bench.running = None; }
+        else if ended { st.bench.running = None; st.toast("The comparison stopped with an error before it finished."); }
+    }
+    if let Some((mut got, ended)) = st.bench.sweep_running.as_ref().map(super::drain) {
+        if let Some(r) = got.pop() { st.bench.sweep = r; st.bench.sweep_running = None; }
+        else if ended { st.bench.sweep_running = None; st.toast("The sweep stopped with an error before it finished."); }
+    }
 }
 
 pub fn right(ui: &mut Ui, st: &mut AppState, sim: &Sim) {
@@ -239,7 +243,9 @@ fn sweep_controls(ui: &mut Ui, st: &mut AppState) {
                 _ => sim::bench::Axis::Wheel(st.project().bench.compare.clone()),
             }
         }).collect();
+        // the last sweep's cells were indexed by its own axes: drop them with them
         st.bench.sweep_axes = axes.clone();
+        st.bench.sweep.clear();
         st.bench.show_sweep = axes.len() >= 2;
         let (tx, rx) = std::sync::mpsc::channel();
         let (p, lib, throws) = (st.project().clone(), st.lib.clone(), st.bench.throws);
@@ -278,8 +284,9 @@ fn heat_map(ui: &mut Ui, st: &mut AppState) {
     for c in &st.bench.sweep {
         let v = outcome(c, k);
         if !v.is_finite() { continue; }
-        let (x, y) = (c.index[0], c.index.get(1).copied().unwrap_or(0));
-        grid[x][y].0 += v; grid[x][y].1 += 1;
+        let (x, y) = (c.index.first().copied().unwrap_or(0), c.index.get(1).copied().unwrap_or(0));
+        let Some(cell) = grid.get_mut(x).and_then(|g| g.get_mut(y)) else { continue };
+        cell.0 += v; cell.1 += 1;
     }
     let vals: Vec<f64> = grid.iter().flatten().filter(|c| c.1 > 0).map(|c| c.0 / c.1 as f64).collect();
     let (lo, hi) = (vals.iter().cloned().fold(f64::INFINITY, f64::min), vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max));

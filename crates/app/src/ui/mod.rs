@@ -13,6 +13,21 @@ pub mod rig;
 mod template_fields;
 pub mod widgets;
 
+/// What a background job has sent since the last look, and whether its thread has ended without a
+/// last word (it panicked), so the screen can say so instead of waiting for ever.
+pub fn drain<T>(rx: &std::sync::Mutex<std::sync::mpsc::Receiver<T>>) -> (Vec<T>, bool) {
+    use std::sync::mpsc::TryRecvError;
+    let Ok(r) = rx.lock() else { return (vec![], true) };
+    let mut got = vec![];
+    loop {
+        match r.try_recv() {
+            Ok(m) => got.push(m),
+            Err(TryRecvError::Empty) => return (got, false),
+            Err(TryRecvError::Disconnected) => return (got, true),
+        }
+    }
+}
+
 use bevy::camera::Viewport;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -81,6 +96,12 @@ fn sync_sim(mut st: ResMut<AppState>, sim: Res<Sim>, mut last_ws: Local<Option<W
         sim.send(Msg::Load { project: Box::new(st.doc.project.clone()), scene, keep });
         st.sim_rev = st.doc.revision;
         *last_kind = Some(kind);
+    }
+    // after any load above, so the match starts on the field, from the start
+    if st.match_pending && kind == SceneKind::Field {
+        st.match_pending = false;
+        sim.send(Msg::Reset);
+        sim.send(Msg::StartMatch);
     }
     *last_ws = Some(st.ws);
 }
@@ -390,7 +411,7 @@ fn palette(ctx: &egui::Context, st: &mut AppState, sim: &Sim, exit: &mut Message
             "Redo" => st.doc.redo(),
             "Reset simulation" => sim.send(Msg::Reset),
             "Pause or play" => { let p = sim.shared.lock().map(|s| s.playing).unwrap_or(true); sim.send(Msg::Play(!p)); }
-            "Start a match" => { st.ws = Workspace::Field; sim.send(Msg::StartMatch); }
+            "Start a match" => { st.ws = Workspace::Field; st.match_pending = true; }
             "Export the run as CSV" => analyze::export_csv(st, sim),
             "Switch units (in/mm)" => { st.settings.units = if st.settings.imperial() { "metric".into() } else { "imperial".into() }; st.settings.save(); }
             "Make every mechanism Full physics" => st.doc.edit("All Full physics", |p| for m in &mut p.robot.mechanisms { m.fidelity = model::Fidelity::Full; }),
@@ -401,4 +422,22 @@ fn palette(ctx: &egui::Context, st: &mut AppState, sim: &Sim, exit: &mut Message
     }
     if !open { st.palette_open = false; }
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) { st.palette_open = false; }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A job whose thread panics is seen as ended, so its screen stops waiting.
+    #[test]
+    fn a_job_that_panics_is_noticed() {
+        let (tx, rx) = std::sync::mpsc::channel::<u32>();
+        let job = std::thread::spawn(move || { let _tx = tx; panic!("a job that fails (expected in this test)"); });
+        let _ = job.join();
+        assert_eq!(super::drain(&std::sync::Mutex::new(rx)), (vec![], true));
+        let (tx, rx) = std::sync::mpsc::channel::<u32>();
+        let rx = std::sync::Mutex::new(rx);
+        assert_eq!(super::drain(&rx), (vec![], false), "still running");
+        tx.send(7).unwrap();
+        drop(tx);
+        assert_eq!(super::drain(&rx), (vec![7], true), "its last word arrives with the end");
+    }
 }
