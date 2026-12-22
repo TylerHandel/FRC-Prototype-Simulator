@@ -47,7 +47,11 @@ fn manager() -> Option<velopack::UpdateManager> {
 }
 
 pub fn current_version() -> String {
-    manager().map(|m| m.get_current_version_as_string()).unwrap_or_else(|| format!("{} (development build)", env!("CARGO_PKG_VERSION")))
+    // Home shows it every frame, and asking Velopack opens its files each time; it can't change
+    // while the app runs (an update restarts the app)
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VERSION.get_or_init(|| manager().map(|m| m.get_current_version_as_string())
+        .unwrap_or_else(|| format!("{} (development build)", env!("CARGO_PKG_VERSION")))).clone()
 }
 
 fn watch(status: &UpdateStatus) {

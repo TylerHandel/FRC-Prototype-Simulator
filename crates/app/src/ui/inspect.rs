@@ -313,7 +313,7 @@ fn drive(ui: &mut Ui, st: &mut AppState, sim: &Sim, id: Id) {
 /// Run one drive by hand while the sim plays: hold a button to run it, or pick where a joint goes.
 fn try_drive(ui: &mut Ui, st: &AppState, sim: &Sim, d: &Drive) {
     heading(ui, "Try it");
-    if !sim.playing() { hint(ui, "Press Play (Space) first."); }
+    if !sim.playing() { hint(ui, "Press Play (P) first."); }
     // what "run" means: volts, or half the output's free speed for a speed loop
     let run = match d.control {
         Control::Velocity { .. } => st.lib.motor(&d.motor).map_or(10.0, |m| m.free_rpm * std::f64::consts::TAU / 60.0 / d.ratio.max(1e-6) * 0.5),

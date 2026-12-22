@@ -324,7 +324,12 @@ fn view_overlay(ctx: &egui::Context, st: &mut AppState, sim: &Sim, rect: egui::R
             ui.checkbox(&mut st.view.contacts, "Contacts").on_hover_text("Roller contacts: green gripping, orange slipping; longer is harder");
             ui.checkbox(&mut st.view.zones, "Pickup zones");
             ui.checkbox(&mut st.view.follow, "Follow robot");
-            if ui.button("Frame robot").clicked() { *orbit = Orbit::default(); }
+            if ui.button("Frame robot").clicked() {
+                // the default view, round wherever the robot has driven to
+                let at = sim.snap().and_then(|s| s.links.iter().find(|l| l.id == model::CHASSIS).map(|l| l.pose.pos));
+                *orbit = Orbit::default();
+                if let Some(p) = at { orbit.target = Vec3::new(p[0] as f32, p[2] as f32 + 0.4, -(p[1] as f32)); }
+            }
         }));
     });
     let snap = sim.snap();

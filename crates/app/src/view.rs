@@ -529,7 +529,13 @@ fn orbit(st: Res<AppState>, mut orbit: ResMut<Orbit>, buttons: Res<ButtonInput<M
             let k = orbit.dist * 0.0015;
             orbit.target += -right * d.x * k + fwd * d.y * k * 0.0 + Vec3::Y * d.y * k;
         }
-        if scroll.delta.y != 0.0 { orbit.dist = (orbit.dist * (1.0 - scroll.delta.y * 0.1)).clamp(0.3, 40.0); }
+        // A wheel sends lines; a trackpad sends pixels, dozens at a time (taken as lines, they sent
+        // the zoom straight to its limits). Each line zooms 10%, multiplied, so it never flips.
+        let lines = match scroll.unit {
+            bevy::input::mouse::MouseScrollUnit::Line => scroll.delta.y,
+            bevy::input::mouse::MouseScrollUnit::Pixel => scroll.delta.y / 30.0,
+        };
+        if lines != 0.0 { orbit.dist = (orbit.dist * (-lines * 0.1).exp()).clamp(0.3, 40.0); }
     }
     let mut off = Vec3::new(orbit.yaw.sin() * orbit.pitch.cos(), orbit.pitch.sin(), orbit.yaw.cos() * orbit.pitch.cos()) * orbit.dist;
     if test_drive && st.assembly.field_view() && !st.assembly.overview() && let Some(game) = st.game.as_ref().and_then(|(_, g)| g.as_ref().ok()) {
