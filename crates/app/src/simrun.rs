@@ -140,6 +140,23 @@ fn build(project: &Project, lib: &Library, setup: &SceneSetup, throw: u32) -> an
     }
 }
 
+/// A drag in the inspector sends a Load every frame. Only the last of the loads waiting matters, so
+/// build that one, not each in turn; it keeps the old world's state only if every load it stands
+/// for would have (a change of scene among them starts afresh).
+fn coalesce_loads(pending: &mut Vec<Msg>) {
+    let loads = pending.iter().filter(|m| matches!(m, Msg::Load { .. })).count();
+    if loads < 2 { return; }
+    let mut keep_all = true;
+    let mut seen = 0;
+    pending.retain(|m| {
+        let Msg::Load { keep, .. } = m else { return true };
+        seen += 1;
+        keep_all &= *keep;
+        seen == loads
+    });
+    if let Some(Msg::Load { keep, .. }) = pending.iter_mut().rev().find(|m| matches!(m, Msg::Load { .. })) { *keep = keep_all; }
+}
+
 fn run(rx: Receiver<Msg>, shared: Arc<Mutex<Shared>>) {
     let lib = {
         let mut l = Library::builtin();
@@ -168,6 +185,7 @@ fn run(rx: Receiver<Msg>, shared: Arc<Mutex<Shared>>) {
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(_) => return,
         }
+        coalesce_loads(&mut pending);
         for m in pending.drain(..) {
             match m {
                 Msg::Unload => {
@@ -282,5 +300,30 @@ fn run(rx: Receiver<Msg>, shared: Arc<Mutex<Shared>>) {
             s.speed = speed;
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+    }
+}
+
+#[cfg(test)]
+mod coalesce_tests {
+    use super::*;
+
+    fn load(keep: bool) -> Msg { Msg::Load { project: Box::new(model::Project::new("t")), scene: SceneSetup::Carpet, keep } }
+
+    /// A burst of loads (a drag) builds one world, after the messages that came before it and
+    /// before the ones that came after; one fresh start among them makes the one load fresh.
+    #[test]
+    fn only_the_last_queued_load_is_built() {
+        let mut q = vec![load(true), Msg::Play(true), load(false), Msg::StepOnce, load(true), Msg::StartMatch];
+        coalesce_loads(&mut q);
+        assert_eq!(q.len(), 4);
+        assert!(matches!(q[0], Msg::Play(true)) && matches!(q[1], Msg::StepOnce));
+        assert!(matches!(q[2], Msg::Load { keep: false, .. }));
+        assert!(matches!(q[3], Msg::StartMatch));
+        let mut q = vec![load(true), load(true)];
+        coalesce_loads(&mut q);
+        assert!(matches!(q.as_slice(), [Msg::Load { keep: true, .. }]));
+        let mut q = vec![Msg::Reset, load(true)];
+        coalesce_loads(&mut q);
+        assert_eq!(q.len(), 2, "a single load is left alone");
     }
 }

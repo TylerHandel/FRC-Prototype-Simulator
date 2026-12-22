@@ -162,7 +162,7 @@ for a single piece. A tube lies on its side unless you add `"upright": true`; `"
 
 ## 7. Human players: `"feeders"`
 
-A feeder hands a piece to a robot that comes close:
+A feeder is a HUMAN PLAYER handing pieces to a robot that comes to it:
 
 ```json
 { "name": "Blue OUTPOST", "piece": "fuel-2026", "alliance": "blue",
@@ -171,8 +171,15 @@ A feeder hands a piece to a robot that comes close:
 ```
 
 `pos` is where the piece appears; `dir` the way it's sent and `speed` how fast (m/s); `interval`
-the fewest seconds between pieces; `reach` how close (m) a robot has to be; `stock` how many it
-holds. Pieces that leave the field go back to the feeders.
+the fewest seconds between pieces; `reach` how close (m) a robot has to be; `stock` how many this
+feeder holds (each has its own: REEFSCAPE's 57-60 CORAL per alliance are split between its two
+CORAL STATIONS, 29 each).
+
+Like a person, a feeder waits for the robot: it hands a piece over once the robot has stopped
+within `reach` (slower than 0.3 m/s), not while the robot already holds a piece of that kind, and
+not while the last piece it sent is still falling or rolling. A piece that misses and lands on the
+carpet is the robot's to pick up. A piece that leaves the field is out of play; it doesn't go back
+into a feeder's stock.
 
 ## 8. Scoring: `"zones"`
 
@@ -186,6 +193,14 @@ A zone is a box. A piece of the right kind in it scores:
 ```
 
 - `capacity`: how many it can hold and count (a branch holds 1; a goal pieces fall through, lots).
+- `"sides"`: a zone that isn't a box. `"sides": 6` makes it a regular six-sided prism, like the
+  REBUILT HUB's hexagonal opening: a corner points along the zone's x (turned by `euler_deg`),
+  `size[1]` is the distance across its flats and `size[2]` its height (`size[0]`, corner to corner,
+  is only used to draw it).
+- **Where to put the box.** A piece counts the moment its centre is inside. When the manual says a
+  piece counts once it has gone *through* something (REEFSCAPE's PROCESSOR counts ALGAE "passed
+  through the opening"), build the opening from statics and put the zone behind it, not in front.
+  A ball rolled against the wall under the opening then doesn't score; one pushed through does.
 - `"exit"`: for a goal that gives pieces back (a HUB, a processor): each piece is counted, then
   sent out from `pos` along `dir` at `speed`. Without `exit`, a scored piece stays where it
   scored.

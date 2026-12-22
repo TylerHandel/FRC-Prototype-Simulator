@@ -82,7 +82,8 @@ fn drive(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, st: Res<AppStat
         return;
     }
     let typing = held.typing;
-    let shortcut = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    // Ctrl, or Cmd on a Mac: Cmd+S saves, it doesn't drive backward
+    let shortcut = [KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::SuperLeft, KeyCode::SuperRight].iter().any(|k| keys.pressed(*k));
     let k = |c: KeyCode| !typing && !shortcut && keys.pressed(c);
     let (mut x, mut y, mut w) = (0.0f64, 0.0f64, 0.0f64);
     if k(KeyCode::KeyW) { x += 1.0; }

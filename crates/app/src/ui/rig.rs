@@ -56,6 +56,10 @@ fn keys_file() -> PathBuf { crate::settings::app_dir().join("onshape-keys.json")
 
 /// The user's Onshape API keys: from ONSHAPE_ACCESS_KEY and ONSHAPE_SECRET_KEY, or the keys file in
 /// their app data folder (never in a project, D8).
+fn keys_from_environment() -> bool {
+    std::env::var_os("ONSHAPE_ACCESS_KEY").is_some() && std::env::var_os("ONSHAPE_SECRET_KEY").is_some()
+}
+
 fn saved_keys() -> (String, String) {
     if let (Ok(a), Ok(s)) = (std::env::var("ONSHAPE_ACCESS_KEY"), std::env::var("ONSHAPE_SECRET_KEY")) { return (a, s); }
     let v: serde_json::Value = std::fs::read_to_string(keys_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -185,7 +189,7 @@ fn start(st: &mut AppState) {
     let src = if st.import.onshape {
         if st.import.access.trim().is_empty() || st.import.secret.trim().is_empty() { st.import.error = Some("Fill in both API keys (see 'How do I get API keys?').".into()); return; }
         if let Err(e) = cad::onshape::parse_url(&st.import.url) { st.import.error = Some(e.to_string()); return; }
-        if st.import.remember {
+        if st.import.remember && !keys_from_environment() {
             let _ = std::fs::create_dir_all(crate::settings::app_dir());
             let _ = std::fs::write(keys_file(), serde_json::json!({ "access": st.import.access.trim(), "secret": st.import.secret.trim() }).to_string());
         }
@@ -227,6 +231,10 @@ fn apply(st: &mut AppState) {
 /// Re-import (D9): the new CAD's parts, the old markup carried across.
 fn finish_reimport(st: &mut AppState) {
     let (Some(im), Some((to, _))) = (st.import.result.take(), st.import.proposal.clone()) else { return };
+    // The robot's joints, rollers and shapes were placed in the frame of the first import. A fresh
+    // frame is centred on the new CAD's bounding box, so adding a mechanism would shift every part
+    // off its markup (and past the 5 mm a renamed part is found within): keep the robot's frame.
+    let to = st.project().robot.cad.as_ref().map_or(to, |c| c.to_robot);
     let lib = st.lib.clone();
     let placed = cad::propose::place(&im.cadpack, &to);
     let masses = cad::propose::masses(&placed, &lib, &im.bom);
@@ -267,7 +275,20 @@ fn choose(ui: &mut Ui, st: &mut AppState) {
             ui.label(RichText::new("Your Onshape API keys").strong());
             ui.horizontal(|ui| { ui.label("Access key"); ui.add(egui::TextEdit::singleline(&mut st.import.access).desired_width(200.0)); });
             ui.horizontal(|ui| { ui.label("Secret key"); ui.add(egui::TextEdit::singleline(&mut st.import.secret).password(true).desired_width(200.0)); });
-            ui.checkbox(&mut st.import.remember, "Remember them on this computer").on_hover_text("Kept in your user's app data folder, never in a project file");
+            if keys_from_environment() {
+                hint(ui, "These come from the ONSHAPE_ACCESS_KEY and ONSHAPE_SECRET_KEY environment variables on this computer. Remove those to stop using them.");
+            } else {
+                let saved = keys_file().exists();
+                let remember = ui.checkbox(&mut st.import.remember, "Remember them on this computer").on_hover_text("Kept in your user's app data folder, never in a project file");
+                // on a computer students share, unticking it (or Forget) removes them from the disk at once
+                if remember.changed() && !st.import.remember { let _ = std::fs::remove_file(keys_file()); }
+                if saved && ui.small_button("Forget the saved keys").on_hover_text("Delete them from this computer and clear the boxes").clicked() {
+                    let _ = std::fs::remove_file(keys_file());
+                    st.import.access.clear();
+                    st.import.secret.clear();
+                    st.import.remember = false;
+                }
+            }
             egui::CollapsingHeader::new("How do I get API keys?").show(ui, |ui| {
                 hint(ui, "1. Go to dev-portal.onshape.com and sign in with your Onshape account.");
                 hint(ui, "2. Choose API keys, then Create new API key.");
@@ -449,8 +470,7 @@ pub fn part(ui: &mut Ui, st: &mut AppState, id: &str) {
         });
     }
     // round faces: a roller or a joint axis
-    let (cp, to_robot) = match (&r.cad, &st.dir) { (Some(c), Some(d)) => (Cadpack::load(&d.join(&c.cadpack)).ok(), c.to_robot), _ => (None, Pose::default()) };
-    let Some(cp) = cp else { return };
+    let Some((cp, to_robot)) = load_cadpack(st) else { return };
     let Some(row) = cp.parts.iter().find(|x| x.id == id) else { return };
     let pose = to_robot.mul(&row.pose());
     let axes = cp.shapes[row.shape].axes.clone();
@@ -509,7 +529,17 @@ fn refit(r: &mut model::Robot) {
 }
 
 /// The project's cadpack and its placement, for refitting collision after an edit.
-pub fn load_cadpack(st: &AppState) -> Option<(Cadpack, Pose)> {
-    let (c, d) = (st.project().robot.cad.as_ref()?, st.dir.as_ref()?);
-    Some((Cadpack::load(&d.join(&c.cadpack)).ok()?, c.to_robot))
+/// The project's cadpack, read from disk once per import (its meshes can be tens of MB), and the
+/// pose that places it on the robot.
+pub fn load_cadpack(st: &mut AppState) -> Option<(std::sync::Arc<Cadpack>, Pose)> {
+    let (path, key, to) = {
+        let (c, d) = (st.project().robot.cad.as_ref()?, st.dir.as_ref()?);
+        let path = d.join(&c.cadpack);
+        let key = format!("{} {}", path.display(), c.imported);
+        (path, key, c.to_robot)
+    };
+    if let Some((k, cp)) = &st.cadpack && *k == key { return cp.clone().map(|cp| (cp, to)); }
+    let cp = Cadpack::load(&path).ok().map(std::sync::Arc::new);
+    st.cadpack = Some((key, cp.clone()));
+    cp.map(|cp| (cp, to))
 }
