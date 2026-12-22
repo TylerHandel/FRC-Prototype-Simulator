@@ -259,6 +259,8 @@ fn jobs_add_up_to_one_robot() {
                     }
                 }
                 if !gave_up.is_empty() { bad.push(format!("{case}: gave up {gave_up:?}")); }
+                // what an intake picks up goes to something that scores it
+                for m in r.mechanisms.iter().filter(|m| m.kind == model::MechKind::Intake && m.pass.as_ref().is_none_or(|p| p.to.is_none())) { bad.push(format!("{case}: the {} keeps what it picks up", m.name)); }
                 let missing: Vec<&str> = order.iter().filter(|j| !s.does(&r, &lib, &j.need).done && !j.title.starts_with("TOWER LEVEL")).map(|j| j.title.as_str()).collect();
                 if missing.iter().any(|m| !gave_up.iter().any(|g| g == m)) { bad.push(format!("{case}: ends without {missing:?}")); }
                 println!("{case}: {:.0} lb, {:?}, {:?}", r.inspection_mass() / library::LB, r.mechanisms.iter().map(|m| &m.name).collect::<Vec<_>>(), r.controls.presets.iter().map(|p| &p.name).collect::<Vec<_>>());
@@ -284,16 +286,8 @@ fn what_it_sizes_grips_in_full_physics() {
             // off the carpet, for what an intake takes
             if small < 0.25 {
                 let fit = suggest::fit(&templates::Template::folding_intake(), piece, &r, Some(&s.pack), &lib).unwrap();
-                let mut b = Project::new("bench");
-                b.robot.drivetrain = None;
-                templates::add(&mut b.robot, fit.template).unwrap();
-                b.bench.piece = piece.into();
-                b.bench.speed = 1.5;
-                b.bench.offset_spread = 0.05;
-                let mut run = sim::bench::default_run(&b);
-                for d in &b.robot.drives { if matches!(d.target, DriveTarget::Joint { .. }) { run.push(PresetTarget { drive: d.id, value: 0.0 }); } }
-                b.bench.run = run;
-                let took = (1..=6).into_par_iter().filter(|k| sim::bench::trial(&b, &lib, None, *k).unwrap().acquired).count();
+                let b = suggest::on_the_bench(&fit.template, piece).unwrap();
+                let took = (1..=6).into_par_iter().filter(|k| { let t = sim::bench::trial(&b, &lib, None, *k).unwrap(); t.acquired && t.peak_current > 1.0 }).count();
                 if took < 6 { bad.push(format!("{}: the {} intake took {took} of 6", s.pack.id, p.name)); }
             }
             // into a claw, held out level
@@ -319,6 +313,48 @@ fn what_it_sizes_grips_in_full_physics() {
             while w.time < 1.6 { w.step(); }
             let at = w.piece_positions()[0].0;
             if (at[2] - 0.8).abs() > 0.05 || at[0] > mouth - 0.01 { bad.push(format!("{}: the {} claw let it go: it's at {at:.2?}, from {mouth:.2}", s.pack.id, p.name)); }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The Bench search ends with setups that take the piece, and never ranks one that missed first.
+#[test]
+fn the_bench_search_finds_a_setup_that_works() {
+    let lib = Library::builtin();
+    let r = Project::new("t").robot;
+    for (game, piece) in [("reefscape-2025", "coral-2025"), ("rebuilt-2026", "fuel-2026")] {
+        let s = season(game, &lib);
+        let fit = suggest::fit(&templates::Template::folding_intake(), piece, &r, Some(&s.pack), &lib).unwrap();
+        let t0 = std::time::Instant::now();
+        let tried = suggest::best(&fit.template, piece, &lib);
+        println!("{piece}: {} setups in {:.1?}", tried.len(), t0.elapsed());
+        for x in &tried { println!("  {:24} {:.2} in  {}/{}  {:.2}  {:.2} s  {:.0} A", x.wheel, x.squeeze / library::IN, x.took, x.of, x.forgives, x.seconds, x.amps); }
+        assert!(tried.len() >= 8, "{piece}: {} setups", tried.len());
+        assert_eq!(tried[0].took, tried[0].of, "{piece}: {:?}", tried[0]);
+        assert!(tried.windows(2).all(|w| w[0].took >= w[1].took));
+        // really Full: rollers that touch a piece draw current, and setups differ
+        assert!(tried[0].amps > 1.0 && tried.iter().any(|x| (x.amps - tried[0].amps).abs() > 1.0), "{piece} ran in Concept");
+    }
+}
+
+/// Everything in the catalogue arrives legal: inside the starting limits of either game, on a robot
+/// with nothing else on it.
+#[test]
+fn everything_in_the_catalogue_starts_legal() {
+    use sim::size::{Limits, Measurements};
+    let lib = Library::builtin();
+    let mut bad = vec![];
+    for (game, piece) in [("reefscape-2025", "coral-2025"), ("reefscape-2025", "algae-2025"), ("rebuilt-2026", "fuel-2026")] {
+        let s = season(game, &lib);
+        let size = s.pack.robot_size.clone().unwrap();
+        for k in model::MechKind::ALL {
+            let mut r = Project::new("t").robot;
+            let Some(f) = s.start(k, None, piece, &r, &lib) else { assert_eq!(k, model::MechKind::Custom); continue };
+            templates::add(&mut r, f.template).unwrap();
+            let m = Measurements::measure(&r, &lib, &r.poses_at(&r.start_values()));
+            if !Limits::for_pose(&size, true).fits(&m) && !f.why.iter().any(|w| w.contains("too big")) { bad.push(format!("{game} {piece} {}: {:.2} m tall, out {:.2?}: {:?}", k.label(), m.height(), m.sides.map(|x| x.metres), f.why)); }
+            if f.why.iter().any(|w| w.contains("too big")) { println!("{game} {piece} {}: {:?}", k.label(), f.why); }
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));

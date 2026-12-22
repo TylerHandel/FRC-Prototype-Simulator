@@ -1,6 +1,6 @@
 //! For checking a build without a person at it: with FPS_SHOT=<file.png> the app opens a starting
-//! project (FPS_SHOT_STARTER=<n>, the Home screen's order) in a temporary folder, goes to a
-//! workspace (FPS_SHOT_WS=archetype|build|rig|bench|field|analyze|home), waits FPS_SHOT_WAIT frames (240),
+//! project (FPS_SHOT_STARTER=<n>, the examples in order; past the last, a blank robot) in a temporary folder, goes to a
+//! workspace (FPS_SHOT_WS=build|rig|bench|field|analyze|home), waits FPS_SHOT_WAIT frames (240),
 //! saves a screenshot and exits. FPS_SHOT_BENCH=1 runs the Bench's wheel comparison first;
 //! FPS_SHOT_MATCH=<s> plays a match from that second;
 //! FPS_SHOT_KEYS=KeyW,KeyF holds those keys down the whole time.
@@ -33,10 +33,10 @@ fn open(mut st: ResMut<AppState>) {
         return;
     }
     let n: usize = std::env::var("FPS_SHOT_STARTER").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let starters = crate::projects::starters();
-    let (_, _, mut p) = starters.into_iter().nth(n).expect("no such starter");
+    let mut p = crate::projects::starters().into_iter().nth(n).map_or_else(|| model::Project::new("My robot"), |s| (s.make)());
     let ws = std::env::var("FPS_SHOT_WS").map(|w| Workspace::from_key(&w)).unwrap_or(Workspace::Build);
-    p.archetype = ws == Workspace::Archetype;
+    // FPS_SHOT_GAME=<id>: the project plays that game
+    if let Ok(id) = std::env::var("FPS_SHOT_GAME") { p.game = id; }
     st.settings.projects_dir = std::env::temp_dir().join("fps-shot");
     st.start_new(p);
     st.ws = ws;
@@ -44,8 +44,12 @@ fn open(mut st: ResMut<AppState>) {
     if std::env::var_os("FPS_SHOT_TEST_DRIVE").is_some() { st.assembly.open_drive(); }
     if std::env::var_os("FPS_SHOT_FIELD_OVERVIEW").is_some() { st.assembly.show_field_overview(); }
     if std::env::var_os("FPS_SHOT_SIZE_CHECKS").is_some() { st.assembly.show_size_checks(); }
-    // FPS_SHOT_GAME=<id>: the project plays that game
-    if let Ok(id) = std::env::var("FPS_SHOT_GAME") { st.doc.edit("Game", |p| p.game = id); }
+    // FPS_SHOT_SHOW=<view>,<layer>: side, top or 3d; jobs, mechanisms or parts. FPS_SHOT_JOB=<n>: that job is open
+    for x in std::env::var("FPS_SHOT_SHOW").unwrap_or_default().split(',') { st.assembly.show(x.trim()); }
+    if let Some(i) = std::env::var("FPS_SHOT_JOB").ok().and_then(|x| x.parse().ok()) { crate::ui::build::Jobs::show(&mut st, i); }
+    if let Some(i) = std::env::var("FPS_SHOT_SELECT").ok().and_then(|x| x.parse::<usize>().ok()) { st.sel = st.project().robot.mechanisms.get(i).map_or(crate::state::Selection::Robot, |m| crate::state::Selection::Mechanism(m.id)); }
+    // FPS_SHOT_DRAW=1: the draw-panels tool is in hand
+    if std::env::var_os("FPS_SHOT_DRAW").is_some() { st.assembly.show("draw"); }
     if std::env::var("FPS_SHOT_BENCH").is_ok() {
         let mut p = st.project().clone();
         p.bench.compare = vec!["am-compliant-4in-35a".into(), "am-compliant-4in-60a".into(), "wcp-flex-4in-45a".into()];

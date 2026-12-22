@@ -54,7 +54,10 @@ pub fn text_field(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, curre
 /// A labelled row: label on the left, widget on the right.
 pub fn row<R>(ui: &mut Ui, label: &str, hint: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        let l = ui.add_sized([150.0, 20.0], egui::Label::new(label).truncate());
+        let l = ui.allocate_ui_with_layout(egui::vec2(150.0, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(150.0);
+            ui.add(egui::Label::new(label).truncate())
+        }).inner;
         if !hint.is_empty() { l.on_hover_text(hint); }
         add(ui)
     }).inner
@@ -142,12 +145,34 @@ pub fn theme(ctx: &egui::Context) {
     });
 }
 
+/// Text laid out on one line, cut short with "..." if it's wider than `width`.
+pub fn one_line(ui: &Ui, text: RichText, width: f32) -> std::sync::Arc<egui::Galley> {
+    egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), width.max(20.0), egui::TextStyle::Body)
+}
+
 /// A big friendly button with a line of explanation under it.
 pub fn card(ui: &mut Ui, title: &str, about: &str) -> bool {
     let r = egui::Frame::group(ui.style()).inner_margin(8.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(title).strong().size(15.0));
         ui.label(RichText::new(about).color(MUTED).size(12.5));
+    }).response.interact(egui::Sense::click());
+    if r.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    r.clicked()
+}
+
+/// A card with a picture on its left.
+pub fn picture_card(ui: &mut Ui, title: &str, about: &str, draw: impl FnOnce(&Ui, egui::Rect)) -> bool {
+    let r = egui::Frame::group(ui.style()).inner_margin(8.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(84.0, 64.0), egui::Sense::hover());
+            draw(ui, rect);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(title).strong().size(15.0));
+                ui.label(RichText::new(about).color(MUTED).size(12.5));
+            });
+        });
     }).response.interact(egui::Sense::click());
     if r.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
     r.clicked()

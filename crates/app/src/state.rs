@@ -13,36 +13,33 @@ pub type Rx<T> = std::sync::Mutex<Receiver<T>>;
 use crate::settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Workspace { Home, Archetype, Build, Rig, Bench, Field, Analyze }
+pub enum Workspace { Home, Build, Rig, Bench, Field, Analyze }
 
 impl Workspace {
-    pub fn for_project(p: &Project) -> Self { if p.archetype { Self::Archetype } else { Self::Build } }
     pub const ALL: [Workspace; 6] = [Workspace::Home, Workspace::Build, Workspace::Rig, Workspace::Bench, Workspace::Field, Workspace::Analyze];
     pub fn label(self) -> &'static str {
-        match self { Workspace::Archetype => "Archetype builder", Workspace::Home => "Home", Workspace::Build => "Build", Workspace::Rig => "Rig CAD", Workspace::Bench => "Bench", Workspace::Field => "Field", Workspace::Analyze => "Analyze" }
+        match self { Workspace::Home => "Home", Workspace::Build => "Build", Workspace::Rig => "CAD", Workspace::Bench => "Bench", Workspace::Field => "Field", Workspace::Analyze => "Analyze" }
     }
     pub fn hint(self) -> &'static str {
         match self {
             Workspace::Home => "Open or start a project",
-            Workspace::Archetype => "Arrange mechanisms and drive the concept",
-            Workspace::Build => "Build a robot from blocks: drivetrain, elevator, arm, intake, claw...",
+            Workspace::Build => "Design your robot, teach its positions and drive it",
             Workspace::Rig => "Bring in CAD from Onshape or a STEP file and mark what moves",
             Workspace::Bench => "One mechanism on a stand: send game pieces at it, swap wheels, compare",
-            Workspace::Field => "Drive it on the REEFSCAPE field and time your cycles",
+            Workspace::Field => "Play matches on this season's field and time your cycles",
             Workspace::Analyze => "Plots, power budget and CSV export of the last run",
         }
     }
     pub fn key(self) -> &'static str {
-        match self { Workspace::Archetype => "archetype", Workspace::Home => "home", Workspace::Build => "build", Workspace::Rig => "rig", Workspace::Bench => "bench", Workspace::Field => "field", Workspace::Analyze => "analyze" }
+        match self { Workspace::Home => "home", Workspace::Build => "build", Workspace::Rig => "rig", Workspace::Bench => "bench", Workspace::Field => "field", Workspace::Analyze => "analyze" }
     }
     pub fn from_key(k: &str) -> Workspace {
-        if k == "archetype" { return Self::Archetype; }
         Workspace::ALL.into_iter().find(|w| w.key() == k).unwrap_or(Workspace::Build)
     }
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Selection { Robot, Drivetrain, Electrical, Controls, Mechanism(Id), Link(Id), Joint(Id), Drive(Id), Roller(Id), Part(String) }
+pub enum Selection { Robot, Drivetrain, Electrical, Mechanism(Id), Link(Id), Joint(Id), Drive(Id), Roller(Id), Part(String) }
 
 /// The Bench's comparison runs, worked out off the interface thread.
 #[derive(Default)]
@@ -76,10 +73,13 @@ pub struct AppState {
     pub toasts: Vec<(String, f64)>,
     pub bench: BenchUi,
     pub view: ViewOpts,
-    pub assembly: crate::ui::archetype::Assembly,
+    pub assembly: crate::ui::build::Assembly,
+    pub jobs: crate::ui::build::Jobs,
     /// the project changed since the simulation last loaded it
     pub sim_rev: u64,
     pub new_name: String,
+    /// the game Home makes new robots for
+    pub new_game: String,
     pub palette_open: bool,
     pub palette_query: String,
     /// a match to start once the field is loaded (a fresh field, the robot at its start)
@@ -103,22 +103,18 @@ impl AppState {
     pub fn new(settings: Settings) -> Self {
         let mut lib = Library::builtin();
         let _ = lib.load_overlay(&crate::settings::app_dir().join("library"));
+        model::templates::use_library(&lib);
         let ws = Workspace::Home;
         AppState {
             doc: Doc::new(Project::new("My robot")), lib, dir: None, ws, sel: Selection::Robot, settings, toasts: vec![], bench: BenchUi { throws: 5, rows: vec![(0, "0.5, 1, 1.5, 2".into())], ..Default::default() },
-            view: ViewOpts { com: true, contacts: true, zones: true, axes: true, follow: false }, sim_rev: u64::MAX, new_name: String::new(),
-            palette_open: false, palette_query: String::new(), match_pending: false, cadpack: None, assembly: Default::default(), import: Default::default(), autosave_t: 0.0,
+            view: ViewOpts { com: true, contacts: true, zones: true, axes: true, follow: false }, sim_rev: u64::MAX, new_name: String::new(), new_game: String::new(),
+            palette_open: false, palette_query: String::new(), match_pending: false, cadpack: None, assembly: Default::default(), jobs: Default::default(), import: Default::default(), autosave_t: 0.0,
             plot_signals: vec!["Battery voltage".into(), "Battery current".into()], game: None, game_revision: 0, games: vec![], kept: vec![],
         }
     }
     pub fn project(&self) -> &Project { &self.doc.project }
-    pub fn workspaces(&self) -> &'static [Workspace] {
-        if self.ws == Workspace::Archetype || self.ws == Workspace::Home && self.project().archetype {
-            &[Workspace::Home, Workspace::Archetype]
-        } else {
-            &Workspace::ALL
-        }
-    }
+    /// The middle of the screen is a drawing (or Home), so nothing is simulated or shown in 3D.
+    pub fn drawing(&self) -> bool { self.ws == Workspace::Home || self.ws == Workspace::Build && !self.assembly.live() }
 
     /// Where the user's game packs live: "Game packs" beside the projects.
     pub fn games_dir(&self) -> PathBuf { self.settings.projects_dir.join("Game packs") }
@@ -129,7 +125,7 @@ impl AppState {
         let id = self.doc.project.game.clone();
         if reload || self.game.as_ref().is_none_or(|g| g.0 != id) {
             let r = sim::game::find(&id, &[self.games_dir()]);
-            if let Ok(Some(d)) = r.as_ref().map(|f| f.dir.clone()) { let _ = self.lib.load_overlay(&d); }
+            if let Ok(Some(d)) = r.as_ref().map(|f| f.dir.clone()) { let _ = self.lib.load_overlay(&d); model::templates::use_library(&self.lib); }
             self.game = Some((id, r));
             self.game_revision += 1;
         }
@@ -156,9 +152,10 @@ impl AppState {
         if !self.save_pending() { return; }
         match crate::projects::load(&dir) {
             Ok(p) => {
-                self.ws = Workspace::for_project(&p);
+                self.ws = Workspace::Build;
                 self.settings.workspace = self.ws.key().into();
-                self.assembly = Default::default();
+                self.assembly = crate::ui::build::Assembly::for_project(&p);
+        self.jobs = Default::default();
                 self.sim_rev = u64::MAX;
                 self.doc = Doc::new(p);
                 self.kept = crate::ui::analyze::load_kept(&dir);
@@ -172,9 +169,10 @@ impl AppState {
     }
     pub fn start_new(&mut self, p: Project) {
         if !self.save_pending() { return; }
-        self.ws = Workspace::for_project(&p);
+        self.ws = Workspace::Build;
         self.settings.workspace = self.ws.key().into();
-        self.assembly = Default::default();
+        self.assembly = crate::ui::build::Assembly::for_project(&p);
+        self.jobs = Default::default();
         self.sim_rev = u64::MAX;
         let dir = crate::projects::fresh_dir(&self.settings.projects_dir, &p.name);
         self.doc = Doc::new(p);
@@ -182,9 +180,7 @@ impl AppState {
         self.dir = Some(dir.clone());
         self.save();
         self.settings.remember(&dir);
-        self.sel = if self.doc.project.archetype {
-            self.doc.project.robot.mechanisms.first().map_or(Selection::Robot, |m| Selection::Mechanism(m.id))
-        } else { Selection::Robot };
+        self.sel = self.doc.project.robot.mechanisms.first().map_or(Selection::Robot, |m| Selection::Mechanism(m.id));
     }
     fn save_pending(&mut self) -> bool {
         if self.doc.dirty {

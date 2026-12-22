@@ -48,7 +48,8 @@ fn self_test() -> i32 {
     let mut out = String::new();
     let lib = library::Library::builtin();
     let mut ok = true;
-    for (name, _, project) in projects::starters() {
+    for starter in projects::starters() {
+        let (name, project) = (starter.title, (starter.make)());
         match sim::world::World::new(&project, &lib, sim::world::Scene::carpet()) {
             Ok(mut w) => {
                 let n = (1.0 / w.dt).round() as usize;

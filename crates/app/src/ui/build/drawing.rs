@@ -4,7 +4,8 @@ use bevy_egui::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, 
 use model::math::{add, axis_angle};
 use model::{Id, JointKind, MechKind, Pose, Robot, ShapeKind, V3};
 
-use super::{AppState, Params, Preview, Selection, View, edit_template, mount_name, templates};
+use super::add::mount_name;
+use super::{AppState, Params, Preview, Selection, View, edit_template, templates};
 use crate::ui::widgets::{ACCENT, MUTED};
 
 fn project(view: View, p: V3) -> Pos2 {
@@ -16,11 +17,10 @@ fn poses(r: &Robot, deployed: bool) -> HashMap<Id, Pose> {
     pose_map(r, if deployed { Preview::Deployed } else { Preview::Stowed }, None)
 }
 
-#[cfg(test)]
-pub(super) fn pose_map_for_tests(r: &Robot, preview: Preview, preset: Option<&model::Preset>) -> HashMap<Id, Pose> { pose_map(r, preview, preset) }
-
-fn pose_map(r: &Robot, preview: Preview, preset: Option<&model::Preset>) -> HashMap<Id, Pose> {
-    let use_setpoints = preview == Preview::Start || preset.is_some();
+pub(super) fn pose_map(r: &Robot, preview: Preview, preset: Option<&model::Preset>) -> HashMap<Id, Pose> {
+    let shown = if let Preview::Position(id) = preview { r.controls.presets.iter().find(|p| p.id == id) } else { None };
+    let preset = preset.or(shown);
+    let use_setpoints = matches!(preview, Preview::Start | Preview::Position(_)) || preset.is_some();
     let mut values =
         r.starting_preset().filter(|_| use_setpoints).map(|p| r.position_targets(p)).unwrap_or_default();
     if let Some(p) = preset {
@@ -181,6 +181,18 @@ impl Scale {
     }
 }
 
+/// A small picture of a whole robot from the side, kept once drawn.
+pub(crate) fn portrait(ui: &Ui, rect: Rect, key: &str, lib: &library::Library, robot: impl FnOnce() -> Robot) {
+    let key = egui::Id::new(("portrait", key));
+    let icon = ui.data(|d| d.get_temp::<std::sync::Arc<Vec<Part>>>(key)).unwrap_or_else(|| {
+        let r = robot();
+        let icon = std::sync::Arc::new(parts(&r, lib, &pose_map(&r, Preview::Start, None), View::Side));
+        ui.data_mut(|d| d.insert_temp(key, icon.clone()));
+        icon
+    });
+    picture(ui, rect, &icon);
+}
+
 /// Render palette thumbnails from the same template geometry as the full-size drawing.
 pub(super) fn thumbnail(ui: &Ui, rect: Rect, kind: MechKind, lib: &library::Library) {
     let key = ui.id().with(("mechanism_thumbnail", kind.label()));
@@ -193,6 +205,10 @@ pub(super) fn thumbnail(ui: &Ui, rect: Rect, kind: MechKind, lib: &library::Libr
         ui.data_mut(|d| d.insert_temp(key, icon.clone()));
         icon
     });
+    picture(ui, rect, &icon);
+}
+
+fn picture(ui: &Ui, rect: Rect, icon: &[Part]) {
     let bounds = Rect::from_points(&icon.iter().flat_map(|p| p.outline.iter().copied()).collect::<Vec<_>>());
     let pixels = (rect.width() / bounds.width()).min(rect.height() / bounds.height());
     if !pixels.is_finite() {
@@ -211,13 +227,13 @@ pub(super) fn show(ui: &mut Ui, st: &mut AppState) {
     let starting = preview == Preview::Start
         && preset.as_ref().is_none_or(|p| Some(p.id) == st.project().robot.controls.start_position);
     let poses = pose_map(&st.project().robot, preview, preset.as_ref());
-    let guides = super::size_checks::panel(ui, st, &poses, starting);
+    let guides = super::checks::strip(ui, st, &poses, starting);
     let (rect, canvas) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
     if rect.width() < 60.0 || rect.height() < 60.0 {
         return;
     }
     let paint = ui.painter_at(rect);
-    let view = st.assembly.view;
+    let view = st.assembly.drawn_from();
     let r = &st.project().robot;
     let parts = parts(r, &st.lib, &poses, view);
     let frozen_id = ui.id().with("dimension_drag_scale");
@@ -381,7 +397,15 @@ pub(super) fn show(ui: &mut Ui, st: &mut AppState) {
             Stroke::new(if selected { 1.8 } else { 1.0 }, edge),
         ));
     }
+    if let Some((ghost, new)) = &st.assembly.ghost {
+        let at = pose_map(ghost, st.assembly.preview, None);
+        for part in self::parts(ghost, &st.lib, &at, view).iter().filter(|p| p.outline.len() >= 3 && p.owner.is_some_and(|o| new.contains(&o))) {
+            let points = part.outline.iter().map(|p| scale.screen(*p)).collect();
+            paint.add(egui::Shape::convex_polygon(points, BLUE.gamma_multiply(0.25), Stroke::new(1.6, BLUE)));
+        }
+    }
     if canvas.clicked()
+        && !st.assembly.draw
         && let Some(sel) = picked.clone()
     {
         st.sel = sel;
@@ -393,6 +417,10 @@ pub(super) fn show(ui: &mut Ui, st: &mut AppState) {
         if !ui.input(|i| i.pointer.primary_down()) {
             ui.data_mut(|d| d.remove::<Scale>(frozen_id));
         }
+        return;
+    }
+    if st.assembly.draw {
+        draw_panel(ui, st, &canvas, scale, frozen_id);
         return;
     }
     if placement(ui, st, &canvas, picked, &poses, scale, frozen_id) {
@@ -415,7 +443,7 @@ pub(super) fn show(ui: &mut Ui, st: &mut AppState) {
         let delta = resize_dot(ui, st, scale, frozen_id, model::CHASSIS, label, *value, at, axis * scale.pixels);
         if delta != 0.0 {
             *value = (*value + delta).max(0.13);
-            super::resize_chassis(st, frame, "~Resize chassis");
+            super::settings::resize_chassis(st, frame, "~Resize chassis");
         }
     }
     if !ui.input(|i| i.pointer.primary_down()) {
@@ -448,7 +476,7 @@ fn placement(
     scale: Scale,
     frozen: egui::Id,
 ) -> bool {
-    let view = st.assembly.view;
+    let view = st.assembly.drawn_from();
     let rect = canvas.rect;
     let grab_id = ui.id().with("grab_part");
     let pointer = ui.input(|i| i.pointer.press_origin().or(i.pointer.latest_pos()));
@@ -478,11 +506,10 @@ fn placement(
         st.sel = Selection::Mechanism(id);
     }
     let grab = ui.data(|d| d.get_temp::<Grab>(grab_id));
-    let payload = egui::DragAndDrop::payload::<MechKind>(ui.ctx());
+    let payload = egui::DragAndDrop::payload::<templates::Template>(ui.ctx());
     let r = &st.project().robot;
-    let (child, mut t, offset) = if let Some(kind) = payload {
-        let Some(t) = templates::Template::default_for(*kind) else { return false };
-        (None, t, Vec2::ZERO)
+    let (child, mut t, offset) = if let Some(t) = payload {
+        (None, (*t).clone(), Vec2::ZERO)
     } else if let Some(g) = grab {
         let Some(t) = r.mechanism(g.id).and_then(|m| m.template.clone()) else { return false };
         (Some(g.id), t, g.to_anchor)
@@ -496,7 +523,7 @@ fn placement(
             d.remove::<Grab>(grab_id);
             d.remove::<Scale>(frozen);
         });
-        egui::DragAndDrop::take_payload::<MechKind>(ui.ctx());
+        egui::DragAndDrop::take_payload::<templates::Template>(ui.ctx());
     }
     if cancel {
         return true;
@@ -549,7 +576,7 @@ fn placement(
             if let Some(id) = child {
                 super::edit_template(st, id, t, "Move mechanism");
             } else {
-                super::add_template(st, t);
+                super::add::add_template(st, t);
             }
             return true;
         }
@@ -604,6 +631,108 @@ fn placement(
         }
     }
     true
+}
+
+/// A line being drawn, in the drawing's own metres.
+#[derive(Clone, Copy, Default)]
+struct Line { from: Pos2 }
+
+/// Where a panel drawn from `a` to `b` goes. From the side it's a floor, a ramp or a guide, as wide as the
+/// one before it; from the top it's a wall standing on the bumpers.
+fn panel_between(r: &Robot, view: View, a: Pos2, b: Pos2) -> templates::Template {
+    let mut t = templates::Template::panel_default();
+    let is_wall = |t: &templates::Template| (t.mount.rotation_deg[0].abs() - 90.0).abs() < 1.0;
+    let like = r.mechanisms.iter().rev().filter_map(|m| m.template.as_ref()).find(|t| matches!(t.params, Params::Panel { .. }) && t.mount.on.is_none() && is_wall(t) == (view == View::Top));
+    if let Some(l) = like { t.params = l.params.clone(); }
+    let d = b - a;
+    let middle = a + d / 2.0;
+    let turn = f64::from((-d.y).atan2(d.x).to_degrees());
+    if let Params::Panel { length, width, .. } = &mut t.params {
+        *length = f64::from(d.length());
+        if like.is_none() { *width = if view == View::Top { 12.0 * library::IN } else { r.frame.width - 0.05 }; }
+        if view == View::Top {
+            let up = like.map_or(r.frame.bumper_bottom + r.frame.bumper_height + *width / 2.0, |l| l.mount.offset[2]);
+            t.mount.offset = [f64::from(middle.x), f64::from(-middle.y), up];
+            t.mount.rotation_deg = [90.0, 0.0, turn];
+        } else {
+            t.mount.offset = [f64::from(middle.x), like.map_or(0.0, |l| l.mount.offset[1]), f64::from(-middle.y)];
+            t.mount.rotation_deg = [0.0, -turn, 0.0];
+        }
+    }
+    t
+}
+
+/// The points a drawn line catches on: the ends of the other panels and tubes, the frame's corners
+/// and the bumpers' tops.
+fn catches(r: &Robot, view: View) -> Vec<Pos2> {
+    let mut out: Vec<Pos2> = r.mechanisms.iter().filter_map(|m| m.template.as_ref()).filter_map(|t| match t.params {
+        Params::Panel { length, .. } | Params::Tube { length, .. } => { let at = templates::geometry_pose(r, t); Some([-0.5, 0.5].map(|k| project(view, at.apply([k * length, 0.0, 0.0])))) }
+        _ => None,
+    }).flatten().collect();
+    let (x, y) = (r.frame.length / 2.0, r.frame.width / 2.0);
+    let top = r.frame.bumper_bottom + r.frame.bumper_height;
+    for k in [-1.0, 1.0] {
+        if view == View::Top { for j in [-1.0, 1.0] { out.push(project(view, [k * x, j * y, 0.0])); } }
+        else { out.push(project(view, [k * x, 0.0, top])); out.push(project(view, [k * (x + r.frame.bumper_thickness), 0.0, top])); }
+    }
+    out
+}
+
+/// Dragging a line lays down a panel.
+fn draw_panel(ui: &mut Ui, st: &mut AppState, canvas: &egui::Response, scale: Scale, frozen: egui::Id) {
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    let view = st.assembly.drawn_from();
+    let key = ui.id().with("panel_line");
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        // the first Esc drops the line in hand, the next puts the tool away
+        if ui.data_mut(|d| d.remove_temp::<Line>(key)).is_none() { st.assembly.draw = false; }
+        ui.data_mut(|d| d.remove::<Scale>(frozen));
+        return;
+    }
+    let free = ui.input(|i| i.modifiers.alt);
+    let r = &st.project().robot;
+    let marks = catches(r, view);
+    let paint = ui.painter_at(canvas.rect);
+    let metres = |p: Pos2| ((p - scale.origin) / scale.pixels).to_pos2();
+    let catch = |p: Pos2| marks.iter().copied().map(|m| (m, scale.screen(m).distance(p))).filter(|x| x.1 < 12.0 && !free).min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0);
+    let quarter = (0.25 * library::IN) as f32;
+    let grid = |p: Pos2| if free { p } else { pos2((p.x / quarter).round() * quarter, (p.y / quarter).round() * quarter) };
+    for m in &marks { paint.circle_stroke(scale.screen(*m), 3.5, Stroke::new(1.2, BLUE.gamma_multiply(0.7))); }
+    let press = ui.input(|i| i.pointer.press_origin());
+    if canvas.drag_started() && let Some(p) = press {
+        ui.data_mut(|d| {
+            d.insert_temp(key, Line { from: catch(p).unwrap_or_else(|| grid(metres(p))) });
+            d.insert_temp(frozen, scale);
+        });
+    }
+    let Some(cursor) = ui.input(|i| i.pointer.latest_pos()) else { return };
+    let Some(line) = ui.data(|d| d.get_temp::<Line>(key)) else {
+        if canvas.hovered() && let Some(m) = catch(cursor) { paint.circle_filled(scale.screen(m), 5.0, BLUE); }
+        return;
+    };
+    // the far end: on another end, or else on a 15 degree step and a quarter inch
+    let to = catch(cursor).filter(|m| m.distance(line.from) > 0.01).unwrap_or_else(|| {
+        let d = metres(cursor) - line.from;
+        if free || d.length() < 0.001 { return line.from + d; }
+        let step = 15f32.to_radians();
+        let near = (d.angle() / step).round() * step;
+        let turn = if (d.angle() - near).abs() < 4f32.to_radians() { near } else { d.angle() };
+        line.from + Vec2::angled(turn) * ((d.length() / quarter).round() * quarter)
+    });
+    let d = to - line.from;
+    let (a, b) = (scale.screen(line.from), scale.screen(to));
+    paint.line_segment([a, b], Stroke::new(4.0, BLUE));
+    for p in [a, b] { paint.circle_filled(p, 4.0, BLUE); }
+    let turn = (-d.y).atan2(d.x).to_degrees();
+    let slope = if view == View::Side && turn.abs() > 90.0 { 180.0 - turn.abs() } else { turn.abs() };
+    paint.text(b + vec2(12.0, -10.0), Align2::LEFT_BOTTOM, format!("{} at {slope:.0}°", library::units::format(f64::from(d.length()), st.unit(library::units::Kind::Length))), FontId::proportional(14.0), Color32::WHITE);
+    if ui.input(|i| i.pointer.primary_down()) { return; }
+    ui.data_mut(|m| { m.remove::<Line>(key); m.remove::<Scale>(frozen); });
+    if d.length() > 0.02 && canvas.rect.contains(cursor) {
+        let t = panel_between(r, view, line.from, to);
+        super::add::add_template(st, t);
+        st.doc.seal();
+    }
 }
 
 /// Trace each handle along the real joint's travel. Picking a point on this path works for
@@ -769,10 +898,10 @@ fn dimension_handle(
     let Some(pose) = m.links.first().and_then(|l| poses.get(l)) else { return };
     let placement = templates::geometry_pose(r, &t);
     let base = [0.0; 3];
-    let view = st.assembly.view;
+    let view = st.assembly.drawn_from();
     let (label, endpoint, direction, min, value) = match (&mut t.params, view) {
         (Params::Elevator { height, .. }, View::Side) => {
-            ("Stage height", add(base, [0.0, 0.0, *height]), [0.0, 0.0, 1.0], 0.15, height)
+            ("Height", add(base, [0.0, 0.0, *height]), [0.0, 0.0, 1.0], 0.15, height)
         }
         (Params::Claw { depth, .. }, View::Side) => {
             ("Depth", add(base, [*depth, 0.0, 0.0]), [1.0, 0.0, 0.0], 0.025, depth)
@@ -784,7 +913,7 @@ fn dimension_handle(
                 return;
             };
             let (s, c) = ramp_deg.clamp(10.0, 60.0).to_radians().sin_cos();
-            ("Roller height", placement.inverse().apply(roller.center), [s, 0.0, c], 0.005, height)
+            ("Roller above the ramp", placement.inverse().apply(roller.center), [s, 0.0, c], 0.005, height)
         }
         (
             Params::Elevator { width, .. }
@@ -810,6 +939,27 @@ fn dimension_handle(
         }
         (Params::Turret { radius, .. }, View::Top) => {
             ("Radius", add(base, [*radius, 0.0, 0.0]), [1.0, 0.0, 0.0], 0.025, radius)
+        }
+        (Params::Panel { length, .. } | Params::Tube { length, .. }, _) => {
+            ("Length", [*length / 2.0, 0.0, 0.0], [0.5, 0.0, 0.0], 0.025, length)
+        }
+        (Params::FourBar { length, spacing, .. }, View::Side) => {
+            ("Bar length", [*length, 0.0, *spacing / 2.0], [1.0, 0.0, 0.0], 0.1, length)
+        }
+        (Params::Hopper { height, .. }, View::Side) => {
+            ("Wall height", [0.0, 0.0, *height], [0.0, 0.0, 1.0], 0.05, height)
+        }
+        (Params::Hopper { width, .. }, View::Top) => {
+            ("Width", [0.0, *width / 2.0, 0.0], [0.0, 0.5, 0.0], 0.1, width)
+        }
+        (Params::Indexer { length, .. }, _) => {
+            ("Length", [*length, 0.0, 0.0], [1.0, 0.0, 0.0], 0.1, length)
+        }
+        (Params::Hook { travel, length, .. }, View::Side) => {
+            ("Length, folded", [0.0, 0.0, *length], [0.0, 0.0, 1.0], (*travel + 0.05).max(0.1), length)
+        }
+        (Params::Roller { width, .. } | Params::Pivot { width, .. } | Params::FourBar { width, .. }, View::Top) => {
+            ("Width", [0.0, *width / 2.0, 0.0], [0.0, 0.5, 0.0], 0.05, width)
         }
         (Params::Climber { length, .. }, View::Side) => {
             ("Length", add(base, [0.0, 0.0, *length]), [0.0, 0.0, 1.0], 0.025, length)
@@ -873,7 +1023,7 @@ mod tests {
             ..Default::default()
         };
         ctx.run_ui(input, |ui| {
-            egui::Panel::left("palette").exact_size(205.0).show(ui, |ui| super::super::palette(ui, st));
+            egui::Panel::left("palette").exact_size(205.0).show(ui, |ui| super::super::left(ui, st));
             egui::CentralPanel::default().show(ui, |ui| show(ui, st));
         })
     }
@@ -927,6 +1077,7 @@ mod tests {
         let ctx = Context::default();
         let mut st = AppState::new(Default::default());
         super::super::add_suggested(&mut st, MechKind::Elevator);
+        st.assembly.show("mechanisms");
         let Selection::Mechanism(elevator) = st.sel else { panic!() };
         frame(&ctx, &mut st, vec![]);
         let initial = frame(&ctx, &mut st, vec![]);
@@ -1064,11 +1215,57 @@ mod tests {
         assert_eq!(st.project(), &before);
     }
 
+    /// A line dragged in the drawing is a panel from one end to the other, in both views, and its ends
+    /// catch on the one before.
+    #[test]
+    fn drawing_lines_lays_down_panels() {
+        let ctx = Context::default();
+        let mut st = AppState::new(Default::default());
+        st.assembly.show("parts");
+        st.assembly.draw = true;
+        frame(&ctx, &mut st, vec![]);
+        frame(&ctx, &mut st, vec![]);
+        let draw = |st: &mut AppState, from: Pos2, to: Pos2| {
+            grab_and_move(&ctx, st, from, to);
+            frame(&ctx, st, vec![button(to, false)]);
+            frame(&ctx, st, vec![]);
+            let Selection::Mechanism(id) = st.sel else { panic!("nothing was drawn") };
+            st.project().robot.mechanism(id).unwrap().template.clone().unwrap()
+        };
+        let ends = |st: &AppState, t: &templates::Template| {
+            let Params::Panel { length, .. } = t.params else { panic!("not a panel") };
+            let at = templates::geometry_pose(&st.project().robot, t);
+            [-0.5, 0.5].map(|k| at.apply([k * length, 0.0, 0.0]))
+        };
+        let near = |a: V3, b: V3| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-3);
+        // a level floor, then a ramp up from its front end
+        let floor = draw(&mut st, pos2(520.0, 400.0), pos2(640.0, 402.0));
+        let [back, front] = ends(&st, &floor);
+        assert!((back[2] - front[2]).abs() < 1e-6 && front[0] > back[0], "level: {back:?} {front:?}");
+        let ramp = draw(&mut st, pos2(642.0, 398.0), pos2(700.0, 330.0));
+        let [low, high] = ends(&st, &ramp);
+        assert!(near(low, front), "the ramp starts at the floor's end: {low:?} {front:?}");
+        assert!(high[2] > low[2] + 0.02 && high[0] > low[0]);
+        // drawn from the top, a wall that stands up
+        st.assembly.show("top");
+        frame(&ctx, &mut st, vec![]);
+        let wall = draw(&mut st, pos2(500.0, 330.0), pos2(640.0, 331.0));
+        let up = templates::geometry_pose(&st.project().robot, &wall).rotate([0.0, 1.0, 0.0]);
+        assert!(up[2].abs() > 0.999, "its width stands up: {up:?}");
+        assert_eq!(st.project().robot.mechanisms.len(), 3);
+        // each line is its own undo step, and Esc puts the tool away
+        st.doc.undo();
+        assert_eq!(st.project().robot.mechanisms.len(), 2);
+        frame(&ctx, &mut st, vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+        assert!(!st.assembly.draw);
+        assert!(sim::world::World::new(st.project(), &st.lib, sim::world::Scene::carpet()).is_ok());
+    }
+
     #[test]
     fn assemble_resize_and_reopen_from_the_palette() {
         let ctx = Context::default();
         let mut st = AppState::new(Default::default());
-        st.doc.project.archetype = true;
+        st.assembly.show("mechanisms");
         frame(&ctx, &mut st, vec![]);
         let initial = frame(&ctx, &mut st, vec![]);
         let elevator_button = label(&initial, MechKind::Elevator.label());
@@ -1115,7 +1312,6 @@ mod tests {
         let Selection::Mechanism(claw) = st.sel else { panic!("claw should be selected") };
         assert_ne!(claw, elevator);
         let reopened = model::Project::from_json(&st.doc.project.to_json()).unwrap();
-        assert_eq!(crate::state::Workspace::for_project(&reopened), crate::state::Workspace::Archetype);
         let r = &reopened.robot;
         let claw = r.mechanism(claw).unwrap();
         assert_eq!(claw.template.as_ref().unwrap().mount.on, Some(elevator));

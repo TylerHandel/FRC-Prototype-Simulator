@@ -273,7 +273,7 @@ fn choose(ui: &mut Ui, st: &mut AppState) {
             ui.add(egui::TextEdit::singleline(&mut st.import.url).hint_text("https://cad.onshape.com/documents/.../e/...").desired_width(f32::INFINITY));
             ui.add_space(4.0);
             ui.label(RichText::new("Your Onshape API keys").strong());
-            ui.horizontal(|ui| { ui.label("Access key"); ui.add(egui::TextEdit::singleline(&mut st.import.access).desired_width(200.0)); });
+            ui.horizontal(|ui| { ui.label("Access key"); ui.add(egui::TextEdit::singleline(&mut st.import.access).password(true).desired_width(200.0)); });
             ui.horizontal(|ui| { ui.label("Secret key"); ui.add(egui::TextEdit::singleline(&mut st.import.secret).password(true).desired_width(200.0)); });
             if keys_from_environment() {
                 hint(ui, "These come from the ONSHAPE_ACCESS_KEY and ONSHAPE_SECRET_KEY environment variables on this computer. Remove those to stop using them.");

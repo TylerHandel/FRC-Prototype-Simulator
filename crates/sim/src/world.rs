@@ -1904,7 +1904,7 @@ impl World {
 
     /// the robot-frame x of the rearmost and frontmost rollers in contact mode (Bench)
     pub fn roller_x_range(&self) -> Option<(f64, f64)> {
-        let xs: Vec<f64> = self.rollers.iter().filter(|r| r.full).map(|r| self.links[r.link].origin[0] + r.center[0]).collect();
+        let xs: Vec<f64> = self.rollers.iter().filter(|r| r.full).map(|r| self.link_pose(r.link).apply(r.center)[0]).collect();
         if xs.is_empty() { None } else { Some((xs.iter().cloned().fold(f64::INFINITY, f64::min), xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max))) }
     }
 

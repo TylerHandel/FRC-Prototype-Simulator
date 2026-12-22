@@ -1300,7 +1300,6 @@ pub fn assign_preset_buttons(r: &mut Robot) { assign_new_preset_buttons(r, 0); }
 /// A playable REEFSCAPE starter with clearance above L4 and a separate seating height.
 pub fn upright_reef_example() -> Project {
     let mut p = Project::new("Upright CORAL scorer");
-    p.archetype = true;
     let lift = add(&mut p.robot, Template::elevator_default()).unwrap();
     let mut claw = Template::claw_default();
     claw.mount.on = Some(lift);

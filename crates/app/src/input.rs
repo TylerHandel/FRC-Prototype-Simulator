@@ -65,7 +65,7 @@ fn pad_of(b: Button) -> GamepadButton {
 fn deadband(x: f32) -> f64 { if x.abs() < 0.1 { 0.0 } else { ((x.abs() - 0.1) / 0.9 * x.signum()) as f64 } }
 
 fn drive(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, st: Res<AppState>, sim: Res<Sim>, mut held: ResMut<Held>) {
-    let practice = st.ws == Workspace::Archetype && st.assembly.driving();
+    let practice = st.ws == Workspace::Build && st.assembly.driving();
     let (practice_ready, reef, generation) = if practice {
         sim.shared.lock().map(|s| (s.test_drive_ready(), s.field.is_some() && st.game.as_ref()
             .and_then(|(_,g)| g.as_ref().ok()).is_some_and(|g| !g.pack.reef_faces.is_empty()), s.generation)).unwrap_or_default()
@@ -75,7 +75,7 @@ fn drive(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, st: Res<AppStat
         held.aligning = None;
         held.generation = generation;
     }
-    if !matches!(st.ws, Workspace::Build | Workspace::Field | Workspace::Rig) && !practice_ready {
+    if practice && !practice_ready || st.drawing() || !matches!(st.ws, Workspace::Build | Workspace::Field | Workspace::Rig) {
         if let Some(right) = held.aligning.take() { sim.send(Msg::ReefAlign { right, down: false }); }
         for b in held.down.drain(..) { sim.send(Msg::Button(b, false)); }
         if held.last != [0.0; 3] { held.last = [0.0; 3]; sim.send(Msg::Drive { v: held.last, field_relative: false }); }

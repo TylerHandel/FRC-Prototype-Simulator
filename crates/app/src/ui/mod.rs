@@ -1,9 +1,8 @@
-//! The interface (PLAN.md "The interface"): five workspaces across the top, the 3D view always in
+//! The interface (PLAN.md "The interface"): six tabs across the top, the 3D view always in
 //! the middle, a panel on each side and one below. Rules it keeps: click the thing; nothing
 //! required is blank; edit while it runs; a list of what's missing; undo everything; a command
 //! palette (Ctrl+K).
 pub mod analyze;
-pub mod archetype;
 pub mod bench;
 pub mod build;
 pub mod field;
@@ -64,11 +63,11 @@ impl Plugin for UiPlugin {
     }
 }
 
-fn scene_for(ws: Workspace, current: SceneKind) -> SceneKind {
+fn scene_for(ws: Workspace, driving: bool, current: SceneKind) -> SceneKind {
     match ws {
         Workspace::Bench => SceneKind::Bench,
         Workspace::Field => SceneKind::Field,
-        Workspace::Archetype => SceneKind::TestDrive,
+        Workspace::Build if driving => SceneKind::TestDrive,
         Workspace::Build | Workspace::Rig | Workspace::Home => SceneKind::Carpet,
         Workspace::Analyze => current,
     }
@@ -77,18 +76,19 @@ fn scene_for(ws: Workspace, current: SceneKind) -> SceneKind {
 /// Keeps the simulation on the project: rebuilds it after an edit (carrying its state across) or a
 /// change of workspace.
 fn sync_sim(mut st: ResMut<AppState>, sim: Res<Sim>, mut last_ws: Local<Option<Workspace>>, mut last_kind: Local<Option<SceneKind>>) {
-    if st.ws == Workspace::Archetype && !st.assembly.driving() || st.ws == Workspace::Home && st.project().archetype {
+    // a drawing needs no simulation behind it
+    if st.drawing() {
         if last_kind.take().is_some() { sim.send(Msg::Unload); }
         st.sim_rev = u64::MAX;
         *last_ws = Some(st.ws);
         return;
     }
     let current = sim.shared.lock().map(|s| s.kind).unwrap_or(SceneKind::Carpet);
-    let kind = scene_for(st.ws, last_kind.unwrap_or(current));
-    let changed_ws = *last_ws != Some(st.ws);
-    if st.sim_rev != st.doc.revision || changed_ws && *last_kind != Some(kind) {
+    let kind = scene_for(st.ws, st.assembly.driving(), last_kind.unwrap_or(current));
+    let changed_ws = *last_ws != Some(st.ws) || kind == SceneKind::TestDrive && *last_kind != Some(kind);
+    if st.sim_rev != st.doc.revision || *last_kind != Some(kind) {
         let scene = match kind {
-            SceneKind::TestDrive => archetype::test_drive_setup(&mut st),
+            SceneKind::TestDrive => build::test_drive_setup(&mut st),
             SceneKind::Carpet => SceneSetup::Carpet,
             SceneKind::Bench => SceneSetup::Bench,
             SceneKind::Field => SceneSetup::Field(st.game(false).ok().cloned().map(Box::new)),
@@ -144,7 +144,7 @@ fn ui(
         ui.horizontal_centered(|ui| {
             ui.label(RichText::new("FRC Prototype Simulator").strong().color(ACCENT));
             ui.separator();
-            for &w in st.workspaces() {
+            for w in Workspace::ALL {
                 let on = st.ws == w;
                 if ui.selectable_label(on, RichText::new(w.label()).size(15.0)).on_hover_text(w.hint()).clicked() && !on {
                     st.ws = w;
@@ -156,7 +156,7 @@ fn ui(
             if ui.add_enabled(st.doc.can_undo(), egui::Button::new("Undo")).on_hover_text(format!("Ctrl+Z: {}", st.doc.undo_name().unwrap_or("nothing to undo"))).clicked() { st.doc.undo(); }
             if ui.add_enabled(st.doc.can_redo(), egui::Button::new("Redo")).on_hover_text(format!("Ctrl+Y: {}", st.doc.redo_name().unwrap_or("nothing to redo"))).clicked() { st.doc.redo(); }
             ui.separator();
-            if st.ws != Workspace::Archetype || st.assembly.driving() {
+            if !st.drawing() {
                 let (playing, speed, rt, err) = sim.shared.lock().map(|s| (s.playing, s.speed, s.realtime, s.error.clone())).unwrap_or((true, 1.0, 1.0, None));
                 if ui.button(if playing { "Pause" } else { "Play" }).on_hover_text("P").clicked() { sim.send(Msg::Play(!playing)); }
                 if ui.button("Step").on_hover_text("One step (paused)").clicked() { sim.send(Msg::StepOnce); }
@@ -186,30 +186,35 @@ fn ui(
         Workspace::Home => {
             egui::CentralPanel::default().show(&mut root, |ui| home::show(ui, st));
         }
-        Workspace::Archetype => {
-            archetype::task_bar(&mut root, st, &sim);
+        Workspace::Build => {
+            build::bar(&mut root, st, &sim);
             if !st.assembly.driving() {
-                left = egui::Panel::left("assembly_palette").default_size(208.0).resizable(true).show(&mut root, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| archetype::palette(ui, st));
+                left = egui::Panel::left("build_left").default_size(300.0).resizable(true).show(&mut root, |ui| {
+                    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| build::left(ui, st));
                 }).response.rect.width();
             }
-            right = egui::Panel::right("assembly_inspector").default_size(302.0).resizable(true).show(&mut root, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    let id = match st.sel { crate::state::Selection::Mechanism(id) if st.assembly.editing_layout() => id, _ => model::CHASSIS };
-                    ui.push_id(id, |ui| archetype::inspector(ui, st, &sim));
+            right = egui::Panel::right("build_right").default_size(330.0).resizable(true).show(&mut root, |ui| {
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    // each selection gets its own ids, so a half-typed number can't be committed to
+                    // the next thing clicked
+                    let sel = if st.assembly.editing_layout() { format!("{:?}", st.sel) } else { String::new() };
+                    ui.push_id(sel, |ui| build::right(ui, st, &sim));
                 });
             }).response.rect.width();
-            view_top = archetype::center(&mut root, st, &sim);
+            view_top = build::center(&mut root, st, &sim);
+            if st.assembly.live() && !st.assembly.driving() {
+                let view_rect = egui::Rect::from_min_max(egui::pos2(left, view_top), egui::pos2(ctx.viewport_rect().right() - right, ctx.viewport_rect().bottom()));
+                view_overlay(&ctx, st, &sim, view_rect, &mut orbit);
+            }
         }
         ws => {
             left = egui::Panel::left("left").default_size(330.0).resizable(true).show(&mut root, |ui| {
                 egui::ScrollArea::vertical().id_salt("left_scroll").show(ui, |ui| match ws {
-                    Workspace::Build => build::left(ui, st, &sim),
                     Workspace::Rig => rig::left(ui, st, &sim, cad.as_deref_mut()),
                     Workspace::Bench => bench::left(ui, st, &sim),
                     Workspace::Field => field::left(ui, st, &sim),
                     Workspace::Analyze => analyze::left(ui, st, &sim),
-                    Workspace::Home | Workspace::Archetype => {}
+                    Workspace::Home | Workspace::Build => {}
                 });
             }).response.rect.width();
             right = egui::Panel::right("right").default_size(360.0).resizable(true).show(&mut root, |ui| {
@@ -242,7 +247,7 @@ fn ui(
     let full = UVec2::new(window.physical_width(), window.physical_height());
     let used = UVec2::new(((left + right) * scale) as u32, ((top_h + bottom) * scale) as u32);
     let size = UVec2::new(full.x.saturating_sub(used.x).max(1), full.y.saturating_sub(used.y).max(1));
-    if st.ws == Workspace::Home || st.ws == Workspace::Archetype && !st.assembly.driving() {
+    if st.drawing() {
         cam.viewport = Some(Viewport { physical_position: UVec2::ZERO, physical_size: UVec2::ONE, ..default() });
     } else {
         cam.viewport = Some(Viewport { physical_position: pos, physical_size: size, ..default() });
@@ -272,7 +277,7 @@ fn shortcuts(ctx: &egui::Context, st: &mut AppState, sim: &Sim) {
                 sim.send(Msg::Play(!playing));
             }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::R) { sim.send(Msg::Reset); }
-            if i.key_pressed(egui::Key::Delete) && (st.ws != Workspace::Archetype || st.assembly.editing_layout()) {
+            if i.key_pressed(egui::Key::Delete) && (st.ws != Workspace::Build || st.assembly.editing_layout()) {
                 if let crate::state::Selection::Mechanism(m) = st.sel.clone() {
                     st.doc.edit("Remove mechanism", |p| p.robot.remove_mechanism(m));
                     st.sel = crate::state::Selection::Robot;
@@ -391,27 +396,22 @@ fn palette(ctx: &egui::Context, st: &mut AppState, sim: &Sim, exit: &mut Message
         let r = ui.text_edit_singleline(&mut st.palette_query);
         r.request_focus();
         let q = st.palette_query.to_lowercase();
-        let mut actions: Vec<String> = st.workspaces().iter().map(|w| format!("Go to {}", w.label())).collect();
-        for k in [model::MechKind::Elevator, model::MechKind::Arm, model::MechKind::Wrist, model::MechKind::Telescope, model::MechKind::Intake, model::MechKind::Claw, model::MechKind::Shooter, model::MechKind::Turret, model::MechKind::Climber] {
-            actions.push(format!("Add {}", k.label()));
-        }
+        let mut actions: Vec<String> = Workspace::ALL.iter().map(|w| format!("Go to {}", w.label())).collect();
+        for k in model::MechKind::ALL { if k != model::MechKind::Custom { actions.push(format!("Add {}", k.label())); } }
         actions.extend(["Save", "Undo", "Redo", "Switch units (in/mm)", "Quit"].map(String::from));
-        if !st.workspaces().contains(&Workspace::Archetype) {
-            actions.extend(["Reset simulation", "Pause or play", "Start a match", "Export the run as CSV", "Make every mechanism Full physics", "Make every mechanism Concept"].map(String::from));
-        }
+        actions.extend(["Teach positions and buttons", "Drive it", "Reset simulation", "Pause or play", "Start a match", "Export the run as CSV", "Make every mechanism Full physics", "Make every mechanism Concept"].map(String::from));
         let hits: Vec<&String> = actions.iter().filter(|a| q.split_whitespace().all(|w| a.to_lowercase().contains(w))).collect();
         for a in hits.iter().take(12) { if ui.selectable_label(false, a.as_str()).clicked() { chosen = Some((*a).clone()); } }
         if ui.input(|i| i.key_pressed(egui::Key::Enter)) { chosen = hits.first().map(|s| (*s).clone()); }
     });
     if let Some(a) = chosen {
         st.palette_open = false;
-        if let Some(w) = st.workspaces().iter().find(|w| a == format!("Go to {}", w.label())) { st.ws = *w; return; }
+        if let Some(w) = Workspace::ALL.iter().find(|w| a == format!("Go to {}", w.label())) { st.ws = *w; return; }
         if let Some(k) = a.strip_prefix("Add ") {
-            for kind in [model::MechKind::Elevator, model::MechKind::Arm, model::MechKind::Wrist, model::MechKind::Telescope, model::MechKind::Intake, model::MechKind::Claw, model::MechKind::Shooter, model::MechKind::Turret, model::MechKind::Climber] {
-                if kind.label() == k {
-                    if st.project().archetype { archetype::add_suggested(st, kind); st.ws = Workspace::Archetype; }
-                    else { build::add_mechanism(st, kind); st.ws = Workspace::Build; }
-                }
+            if let Some(kind) = model::MechKind::ALL.into_iter().find(|x| x.label() == k) {
+                st.ws = Workspace::Build;
+                st.assembly.open_design();
+                build::add_suggested(st, kind);
             }
             return;
         }
@@ -419,6 +419,8 @@ fn palette(ctx: &egui::Context, st: &mut AppState, sim: &Sim, exit: &mut Message
             "Save" => { st.save(); st.toast("Saved"); }
             "Undo" => st.doc.undo(),
             "Redo" => st.doc.redo(),
+            "Teach positions and buttons" => { st.ws = Workspace::Build; st.assembly.open_controls(); }
+            "Drive it" => { st.ws = Workspace::Build; st.assembly.open_drive(); }
             "Reset simulation" => sim.send(Msg::Reset),
             "Pause or play" => { let p = sim.shared.lock().map(|s| s.playing).unwrap_or(true); sim.send(Msg::Play(!p)); }
             "Start a match" => { st.ws = Workspace::Field; st.match_pending = true; }

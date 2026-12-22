@@ -44,7 +44,22 @@ pub fn default_run(p: &Project) -> Vec<model::PresetTarget> {
     p.robot.drives.iter().filter(|d| matches!(d.target, DriveTarget::Shaft { .. })).map(|d| {
         let v = p.robot.controls.bindings.iter().find_map(|b| match b.action { model::Action::Run { drive, value, .. } if drive == d.id && value > 0.0 => Some(value), _ => None }).unwrap_or(10.0);
         model::PresetTarget { drive: d.id, value: v }
-    }).collect()
+    }).chain(p.robot.mechanisms.iter().filter(|m| m.kind == model::MechKind::Intake).flat_map(|m| p.robot.drives.iter().filter_map(|d| match d.target {
+        // an intake that folds is out (0)
+        DriveTarget::Joint { joint, .. } if p.robot.joint(joint).is_some_and(|j| m.links.contains(&j.child)) => Some(model::PresetTarget { drive: d.id, value: 0.0 }),
+        _ => None,
+    }))).collect()
+}
+
+/// The robot as a throw starts: its joints already where the run holds them, so an intake is out
+/// before the piece gets there, not on its way.
+pub fn ready(p: &Project) -> Project {
+    let mut q = p.clone();
+    for t in default_run(p) {
+        let Some(DriveTarget::Joint { joint, .. }) = p.robot.drive(t.drive).map(|d| d.target.clone()) else { continue };
+        if let Some(j) = q.robot.joint_mut(joint) { j.initial = t.value; }
+    }
+    q
 }
 
 /// A tiny repeatable random source (the same seed, the same throws).
@@ -83,6 +98,7 @@ pub fn spawn(p: &Project, lib: &Library, front_x: f64, rng: &mut Rng) -> anyhow:
 
 /// One throw at the robot, with `wheel` on every roller if given.
 pub fn trial(p: &Project, lib: &Library, wheel: Option<&str>, seed: u64) -> anyhow::Result<Trial> {
+    let p = &ready(p);
     let mut scene = Scene::bench();
     scene.carpet_speed = p.bench.speed;
     scene.wheel_override = wheel.map(|w| w.to_string());

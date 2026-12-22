@@ -76,6 +76,12 @@ pub struct Shared {
 }
 
 impl Shared {
+    fn new() -> Self {
+        Shared {
+            snap: None, history: VecDeque::new(), error: None, warnings: vec![], playing: true, speed: 1.0, realtime: 1.0,
+            kind: SceneKind::Carpet, field: None, generation: 0, bench_throws: 0, log: vec![], card: None, drive_names: vec![], dt: 0.002,
+        }
+    }
     pub fn test_drive_ready(&self) -> bool {
         self.kind == SceneKind::TestDrive && self.snap.is_some() && self.error.is_none()
     }
@@ -85,6 +91,9 @@ impl Shared {
 pub struct Sim { pub tx: Sender<Msg>, pub shared: Arc<Mutex<Shared>> }
 
 impl Sim {
+    /// One with no simulation behind it, to draw panels with.
+    #[cfg(test)]
+    pub fn for_tests() -> Self { Sim { tx: std::sync::mpsc::channel().0, shared: Arc::new(Mutex::new(Shared::new())) } }
     pub fn send(&self, m: Msg) { let _ = self.tx.send(m); }
     pub fn snap(&self) -> Option<Snapshot> { self.shared.lock().ok().and_then(|s| s.snap.clone()) }
     pub fn playing(&self) -> bool { self.shared.lock().is_ok_and(|s| s.playing) }
@@ -95,10 +104,7 @@ pub struct SimPlugin;
 impl Plugin for SimPlugin {
     fn build(&self, app: &mut App) {
         let (tx, rx) = channel();
-        let shared = Arc::new(Mutex::new(Shared {
-            snap: None, history: VecDeque::new(), error: None, warnings: vec![], playing: true, speed: 1.0, realtime: 1.0,
-            kind: SceneKind::Carpet, field: None, generation: 0, bench_throws: 0, log: vec![], card: None, drive_names: vec![], dt: 0.002,
-        }));
+        let shared = Arc::new(Mutex::new(Shared::new()));
         let s2 = shared.clone();
         std::thread::Builder::new().name("simulation".into()).spawn(move || run(rx, s2)).expect("simulation thread");
         app.insert_resource(Sim { tx, shared });
@@ -128,6 +134,7 @@ fn build(project: &Project, lib: &Library, setup: &SceneSetup, throw: u32) -> an
         SceneSetup::Bench => {
             let mut scene = Scene::bench();
             scene.carpet_speed = project.bench.speed;
+            let project = &sim::bench::ready(project);
             let probe = World::new(project, lib, scene.clone())?;
             let bumper = project.robot.frame.length / 2.0 + project.robot.frame.bumper_thickness;
             let front = probe.roller_x_range().map_or(bumper, |r| r.1).max(bumper);

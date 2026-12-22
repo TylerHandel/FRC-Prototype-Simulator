@@ -14,7 +14,6 @@ pub fn show(ui: &mut Ui, st: &mut AppState, sim: &Sim) {
         Selection::Robot => robot(ui, st),
         Selection::Drivetrain => drivetrain(ui, st),
         Selection::Electrical => electrical(ui, st),
-        Selection::Controls => controls(ui, st),
         Selection::Mechanism(id) => mechanism(ui, st, sim, id),
         Selection::Link(id) => link(ui, st, sim, id),
         Selection::Joint(id) => joint(ui, st, id),
@@ -133,7 +132,7 @@ fn electrical(ui: &mut Ui, st: &mut AppState) {
     if ch { st.doc.edit("~Electrical", |p| p.robot.electrical = e); }
 }
 
-fn controls(ui: &mut Ui, st: &mut AppState) {
+pub fn controls(ui: &mut Ui, st: &mut AppState) {
     heading(ui, "Presets");
     hint(ui, "A preset sends each of its drives to a target (an angle, a height). Bind it to a button below.");
     let r = st.project().robot.clone();
@@ -220,6 +219,22 @@ fn mechanism(ui: &mut Ui, st: &mut AppState, sim: &Sim, id: Id) {
         ch |= template_fields(ui, st, &mut t);
         if ch { st.doc.edit(&format!("~{}", m.name), |p| { let _ = templates::rebuild(&mut p.robot, id, t); }); }
     }
+    motors_and_rollers(ui, st, sim, &m);
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if ui.button("Try it on the Bench").on_hover_text("Send pieces at this mechanism and measure").clicked() {
+            st.doc.edit("Full physics", |p| if let Some(m) = p.robot.mechanism_mut(id) { m.fidelity = Fidelity::Full; });
+            st.ws = crate::state::Workspace::Bench;
+        }
+        if ui.button(RichText::new("Remove").color(BAD)).on_hover_text("Delete").clicked() {
+            st.doc.edit(&format!("Remove {}", m.name), |p| p.robot.remove_mechanism(id));
+            st.sel = Selection::Robot;
+        }
+    });
+}
+
+/// A mechanism's motors and rollers: click one for its own settings.
+pub fn motors_and_rollers(ui: &mut Ui, st: &mut AppState, sim: &Sim, m: &Mechanism) {
     // its drives
     let r = st.project().robot.clone();
     let mine: Vec<&Drive> = r.drives.iter().filter(|d| match d.target {
@@ -237,18 +252,7 @@ fn mechanism(ui: &mut Ui, st: &mut AppState, sim: &Sim, id: Id) {
     for x in rollers {
         if ui.selectable_label(false, format!("{}: {}", x.name, st.lib.wheel(&x.wheel).map_or(x.wheel.clone(), |w| w.name.clone()))).clicked() { st.sel = Selection::Roller(x.id); }
     }
-    if !m.holders.is_empty() && sim.playing() && ui.button("Let go of what it holds").clicked() { sim.send(Msg::Release(id)); }
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        if ui.button("Try it on the Bench").on_hover_text("Send pieces at this mechanism and measure").clicked() {
-            st.doc.edit("Full physics", |p| if let Some(m) = p.robot.mechanism_mut(id) { m.fidelity = Fidelity::Full; });
-            st.ws = crate::state::Workspace::Bench;
-        }
-        if ui.button(RichText::new("Remove").color(BAD)).on_hover_text("Delete").clicked() {
-            st.doc.edit(&format!("Remove {}", m.name), |p| p.robot.remove_mechanism(id));
-            st.sel = Selection::Robot;
-        }
-    });
+    if !m.holders.is_empty() && sim.playing() && ui.button("Let go of what it holds").clicked() { sim.send(Msg::Release(m.id)); }
 }
 
 fn control_name(c: &Control) -> &'static str {

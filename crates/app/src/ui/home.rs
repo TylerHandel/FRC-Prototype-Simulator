@@ -13,34 +13,31 @@ pub fn show(ui: &mut Ui, st: &mut AppState) {
         ui.add_space(16.0);
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
-            heading(ui, "Archetype builder");
+            heading(ui, "New robot");
             ui.horizontal(|ui| { ui.label("Name"); ui.text_edit_singleline(&mut st.new_name); });
-            if card(ui, "Blank swerve chassis", "Place mechanisms, size them against the bumpers, and drive your robot.") {
-                start_archetype(st, model::Project::new("My archetype"));
-            }
-            if card(ui, "Elevator and claw example", "Explore a carriage-mounted claw and ground intake on a swerve base.") {
-                start_archetype(st, crate::projects::elevator_example());
-            }
-            if card(ui, "Upright CORAL scorer", "Feed a vertical pipe, lift it over an L4 branch, and lower it onto the reef.") {
-                start_archetype(st, model::templates::upright_reef_example());
-            }
-            ui.separator();
-            heading(ui, "CAD and simulation");
-            egui::CollapsingHeader::new("Simulation starters").show(ui, |ui| {
-                for (title, about, mut p) in crate::projects::starters() {
-                    if card(ui, title, about) {
-                        p.name = if st.new_name.trim().is_empty() { title.to_string() } else { st.new_name.trim().to_string() };
-                        p.robot.name = p.name.clone();
-                        st.start_new(p);
-                    }
-                }
+            if st.games.is_empty() { st.list_games(); }
+            if st.new_game.is_empty() { st.new_game = st.games.iter().map(|g| &g.0).find(|g| *g == "rebuilt-2026").or(st.games.first().map(|g| &g.0)).cloned().unwrap_or_default(); }
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Game");
+                for (id, name, _) in &st.games { ui.selectable_value(&mut st.new_game, id.clone(), name); }
             });
-            ui.add_space(8.0);
-            if card(ui, "From CAD", "Start empty and bring your robot in from an Onshape link or a STEP file (Rig CAD).") {
-                let mut p = model::Project::new(if st.new_name.trim().is_empty() { "CAD robot" } else { st.new_name.trim() });
+            if card(ui, "Start with a drivetrain", "A swerve base with bumpers. Then pick what it should do, and add what does it.") {
+                let mut p = model::Project::new("My robot");
+                p.game = st.new_game.clone();
+                start(st, p);
+            }
+            if card(ui, "From CAD", "Bring your robot in from an Onshape link or a STEP file.") {
+                let mut p = model::Project::new("CAD robot");
+                p.game = st.new_game.clone();
                 p.robot.drivetrain = Some(model::Drivetrain::default());
-                st.start_new(p);
+                start(st, p);
                 st.ws = crate::state::Workspace::Rig;
+            }
+            heading(ui, "Or start from an example");
+            for x in crate::projects::starters() {
+                if x.game.is_some_and(|g| g != st.new_game) { continue; }
+                let picked = picture_card(ui, x.title, x.about, |ui, rect| super::build::portrait(ui, rect, x.title, &st.lib, || (x.make)().robot));
+                if picked { start(st, (x.make)()); }
             }
 
             let ui = &mut cols[1];
@@ -87,11 +84,10 @@ pub fn show(ui: &mut Ui, st: &mut AppState) {
     });
 }
 
-fn start_archetype(st: &mut AppState, mut p: model::Project) {
+fn start(st: &mut AppState, mut p: model::Project) {
     if !st.new_name.trim().is_empty() {
         p.name = st.new_name.trim().into();
         p.robot.name = p.name.clone();
     }
-    p.archetype = true;
     st.start_new(p);
 }

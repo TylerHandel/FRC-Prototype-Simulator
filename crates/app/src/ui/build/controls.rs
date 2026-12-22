@@ -1,7 +1,8 @@
 use bevy_egui::egui::{self, Ui};
 use model::{Action, Binding, Button, DriveTarget, Id, JointKind, Preset, PresetTarget, Robot};
 
-use super::{AppState, Selection, heading, hint};
+use super::{AppState, Selection};
+use crate::ui::widgets::{heading, hint};
 
 pub(super) fn selected(st: &AppState) -> Option<&Preset> {
     let presets = &st.project().robot.controls.presets;
@@ -150,7 +151,7 @@ pub(super) fn list(ui: &mut Ui, st: &mut AppState) {
             new_position(st);
         }
     } else {
-        hint(ui, "Add a moving mechanism in Layout to teach a position.");
+        hint(ui, "Add something that moves in Design, then teach its positions here.");
     }
     let actions = mechanism_actions(&st.project().robot);
     if !actions.is_empty() {

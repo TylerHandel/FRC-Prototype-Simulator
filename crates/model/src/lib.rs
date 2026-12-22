@@ -25,9 +25,6 @@ pub const CHASSIS: Id = 1;
 pub struct Project {
     pub schema: u32,
     pub name: String,
-    /// Open a concept created in the archetype editor in that workspace again.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub archetype: bool,
     pub robot: Robot,
     #[serde(default)]
     pub bench: Bench,
@@ -45,7 +42,7 @@ fn default_game() -> String { "reefscape-2025".into() }
 
 impl Project {
     pub fn new(name: &str) -> Self {
-        Project { schema: SCHEMA, name: name.into(), archetype: false, robot: Robot::new(name), bench: Bench::default(), game: default_game(), force_fidelity: None, notes: String::new() }
+        Project { schema: SCHEMA, name: name.into(), robot: Robot::new(name), bench: Bench::default(), game: default_game(), force_fidelity: None, notes: String::new() }
     }
     pub fn to_json(&self) -> String { serde_json::to_string_pretty(self).expect("project to json") }
     pub fn from_json(s: &str) -> anyhow::Result<Self> {

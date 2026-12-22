@@ -166,7 +166,7 @@ fn rebuild(
     root: Single<Entity, With<SimRoot>>, old: Query<Entity, Or<(With<LinkVis>, With<RollerVis>, With<PieceVis>)>>,
     cad: Option<Res<crate::ui::rig::CadMeshes>>,
 ) {
-    if st.ws == Workspace::Archetype && !st.assembly.driving() { return; }
+    if st.drawing() { return; }
     let generation = sim.shared.lock().map(|s| s.generation).unwrap_or(0);
     let snap = sim.snap();
     let npieces = snap.as_ref().map_or(0, |s| s.pieces.len());
@@ -294,7 +294,7 @@ fn pick_link(ev: On<PointerClick>, q: Query<&LinkPick>, mut st: ResMut<AppState>
     if ev.button != PointerButton::Primary { return; }
     let Ok(p) = q.get(ev.entity) else { return };
     let id = p.0;
-    st.sel = match st.project().robot.mechanism_of_link(id) { Some(m) if matches!(st.ws, Workspace::Build | Workspace::Archetype) => Selection::Mechanism(m.id), _ => Selection::Link(id) };
+    st.sel = match st.project().robot.mechanism_of_link(id) { Some(m) if st.ws == Workspace::Build => Selection::Mechanism(m.id), _ => Selection::Link(id) };
 }
 fn pick_roller(ev: On<PointerClick>, q: Query<&RollerPick>, mut st: ResMut<AppState>) {
     if ev.button != PointerButton::Primary { return; }
@@ -370,7 +370,7 @@ fn pose(sim: Res<Sim>, st: Res<AppState>, mut links: Query<(&LinkVis, &mut Trans
     mut rollers: Query<(&RollerVis, &mut Transform, &Mesh3d, &mut TreadMesh, Option<&Children>), (Without<LinkVis>, Without<PieceVis>)>, mut pieces: Query<(&PieceVis, &mut Transform, &mut Visibility), (Without<LinkVis>, Without<RollerVis>)>,
     mut meshes: ResMut<Assets<Mesh>>, mut stripes: Query<&mut Visibility, (With<RollerStripe>, Without<PieceVis>)>,
     mut orbit: ResMut<Orbit>, mut last_view: Local<Option<(Workspace, bool, bool)>>) {
-    let practice = st.ws == Workspace::Archetype && st.assembly.driving();
+    let practice = st.ws == Workspace::Build && st.assembly.driving();
     let overview = practice && st.assembly.overview();
     let view = (st.ws, practice, overview);
     if *last_view != Some(view) {
@@ -486,7 +486,7 @@ fn overlays(mut g: Gizmos, sim: Res<Sim>, st: Res<AppState>) {
     for x in &snap.sensors {
         if let Some([a, b]) = x.beam { g.line(to(a), to(b), if x.on { Color::srgb(0.95, 0.25, 0.2) } else { Color::srgb(0.3, 0.9, 0.4) }); }
     }
-    if st.view.zones && matches!(st.ws, Workspace::Build | Workspace::Field) {
+    if st.view.zones && !(st.ws == Workspace::Build && st.assembly.driving()) && matches!(st.ws, Workspace::Build | Workspace::Field) {
         for m in &r.mechanisms {
             if st.project().fidelity(m) == model::Fidelity::Full { continue; }
             let Some(p) = &m.pickup else { continue };
@@ -517,7 +517,7 @@ fn orbit(st: Res<AppState>, mut orbit: ResMut<Orbit>, buttons: Res<ButtonInput<M
     scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>, over: Res<PointerOverUi>, mut cam: Single<&mut Transform, With<MainCam>>) {
     let d = motion.delta;
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    let test_drive = st.ws == Workspace::Archetype && st.assembly.driving();
+    let test_drive = st.ws == Workspace::Build && st.assembly.driving();
     if !over.0 {
         if !test_drive && buttons.pressed(MouseButton::Right) && !shift {
             orbit.yaw -= d.x * 0.006;

@@ -8,6 +8,7 @@ use crate::size::{Limits, Measurements};
 use library::{IN, Library, Piece, PieceLaw, PieceShape};
 use model::math::*;
 use model::templates::{self, Mount, Params, Rigging, Template};
+use rayon::prelude::*;
 use model::{Action, Binding, Button, DriveTarget, Holder, Id, Joint, MechKind, Mechanism, Pose, Preset, PresetTarget, Release, Robot};
 use std::collections::HashMap;
 
@@ -60,6 +61,12 @@ pub struct Goal {
 pub struct Season { pub pack: GamePack, pub goals: Vec<Goal>, pub jobs: Vec<Job> }
 
 fn piece_name(lib: &Library, id: &str) -> String { lib.piece(id).map_or(id.into(), |p| p.name.clone()) }
+
+/// "on L4", "in the HUB"
+fn on_or_in(goal: &str) -> String {
+    let level = goal.strip_prefix('L').is_some_and(|n| n.parse::<u32>().is_ok());
+    if level { format!("on {goal}") } else { format!("in the {goal}") }
+}
 
 /// "3 in AUTO, 2 after"
 fn worth(points: [f64; 2]) -> String {
@@ -172,7 +179,7 @@ impl Season {
             }
         }
         for (i, g) in goals.iter().enumerate() {
-            jobs.push(Job { need: Need::Goal(i), group: Group::Score, title: format!("Score {} in the {}", piece_name(lib, &g.piece), g.kind), worth: worth(g.points) });
+            jobs.push(Job { need: Need::Goal(i), group: Group::Score, title: format!("Score {} {}", piece_name(lib, &g.piece), on_or_in(&g.kind)), worth: worth(g.points) });
         }
         for (i, t) in pack.tasks.iter().enumerate().filter(|(_, t)| t.alliance == own) {
             jobs.push(Job { need: Need::Task(i), group: Group::Robot, title: t.name.clone(), worth: worth([t.auto_points, t.points]) });
@@ -730,6 +737,69 @@ pub fn fit(t: &Template, piece: &str, r: &Robot, g: Option<&GamePack>, lib: &Lib
     Some(Fit { template: t, why })
 }
 
+/// An intake on the Bench's stand, out and running, in full physics, with this piece coming at it a
+/// little off centre: a robot driving at 1.5 m/s.
+pub fn on_the_bench(t: &Template, piece: &str) -> Option<model::Project> {
+    let mut b = model::Project::new("Bench");
+    b.robot.drivetrain = None;
+    let mut t = t.clone();
+    t.mount.on = None;
+    templates::add(&mut b.robot, t).ok()?;
+    b.force_fidelity = Some(model::Fidelity::Full);
+    b.bench.piece = piece.into();
+    b.bench.speed = 1.5;
+    b.bench.offset_spread = 0.05;
+    Some(b)
+}
+
+/// One setup tried on the Bench.
+#[derive(Debug, Clone)]
+pub struct Tried {
+    pub wheel: String,
+    /// m
+    pub squeeze: f64,
+    pub took: usize,
+    pub of: usize,
+    /// of the throws at this wheel's next squeezes up and down, how many went in too: 1 is a setup
+    /// that still works when it's built a little off (a side that wasn't tried counts as a miss)
+    pub forgives: f64,
+    /// seconds to take one, and the rollers' mean current while they touch it, of the throws it took
+    pub seconds: f64,
+    pub amps: f64,
+    pub template: Template,
+}
+
+/// Tries every soft wheel of this intake's size at four squeezes, driving at the piece at 1, 2 and
+/// 3 m/s, twice each, in full physics. Best first: the most taken, then the most forgiving, then the
+/// quickest for the least current.
+pub fn best(t: &Template, piece: &str, lib: &Library) -> Vec<Tried> {
+    let (Some(p), Params::Intake { wheel, .. }) = (lib.piece(piece), &t.params) else { return vec![] };
+    let (small, _) = size(p);
+    let across = 2.0 * wheel_radius(lib, wheel);
+    let wheels: Vec<&library::Wheel> = lib.wheels.iter().filter(|w| (2.0 * w.radius() - across).abs() < 0.15 * IN && ["compliant", "flex", "star", "urethane", "stealth"].iter().any(|k| w.id.contains(k)) && w.durometer_a > 0.0).collect();
+    const SPEEDS: [f64; 3] = [1.0, 2.0, 3.0];
+    const THROWS: usize = 6;
+    let setups: Vec<(String, f64, Template)> = wheels.iter().flat_map(|w| [0.25, 0.5, 0.75, 1.0].map(|q| (w, q * IN))).filter(|(w, q)| *q < 0.35 * small && *q < 0.8 * w.radius()).map(|(w, q)| {
+        let mut t = t.clone();
+        if let Params::Intake { height, wheel, .. } = &mut t.params { *height = small - q + w.radius(); *wheel = w.id.clone(); }
+        (w.id.clone(), q, t)
+    }).collect();
+    let throws: Vec<(usize, usize)> = (0..setups.len()).flat_map(|i| (0..THROWS).map(move |k| (i, k))).collect();
+    let trials: Vec<(usize, Option<crate::bench::Trial>)> = throws.par_iter().map(|(i, k)| (*i, on_the_bench(&setups[*i].2, piece).and_then(|mut b| { b.bench.speed = SPEEDS[k % 3]; crate::bench::trial(&b, lib, None, 1 + *k as u64).ok() }))).collect();
+    let mut out: Vec<Tried> = setups.into_iter().enumerate().map(|(i, (wheel, squeeze, template))| {
+        let took: Vec<&crate::bench::Trial> = trials.iter().filter(|x| x.0 == i).filter_map(|x| x.1.as_ref()).filter(|x| x.acquired).collect();
+        let mean = |f: &dyn Fn(&crate::bench::Trial) -> f64| took.iter().map(|x| f(x)).fold(0.0, |a, b| a + b) / took.len().max(1) as f64;
+        Tried { wheel, squeeze, took: took.len(), of: THROWS, forgives: 0.0, seconds: mean(&|x| x.time_in.unwrap_or(0.0)), amps: mean(&|x| x.mean_current), template }
+    }).collect();
+    for i in 0..out.len() {
+        let near: Vec<f64> = out.iter().filter(|x| x.wheel == out[i].wheel && x.squeeze != out[i].squeeze && (x.squeeze - out[i].squeeze).abs() < 0.3 * IN).map(|x| x.took as f64 / x.of as f64).collect();
+        out[i].forgives = near.iter().sum::<f64>() / 2.0;
+    }
+    let cost = |x: &Tried| x.seconds + x.amps / 100.0;
+    out.sort_by(|a, b| b.took.cmp(&a.took).then(b.forgives.total_cmp(&a.forgives)).then(cost(a).total_cmp(&cost(b))));
+    out
+}
+
 /// Whether `fit` does anything for a mechanism.
 pub fn can_fit(kind: MechKind) -> bool { matches!(kind, MechKind::Intake | MechKind::Claw | MechKind::Shooter | MechKind::Hopper | MechKind::Indexer | MechKind::Roller) }
 
@@ -884,10 +954,10 @@ impl<'a> Maker<'a> {
         if let Some(m) = self.r.mechanism_mut(id) { m.name = name; }
     }
 
-    /// Hands a piece on to a mechanism from whatever picks it up, if nothing else does.
+    /// Hands a piece on to a mechanism from whatever picks it up and would otherwise keep it, even
+    /// if a human player can feed it too.
     fn link_up(&mut self, id: Id, piece: &str) {
         let Some(p) = self.lib.piece(piece).cloned() else { return };
-        if self.s.supplied(&self.r, self.lib, id, &p, 0) { return; }
         let from = self.r.mechanisms.iter().find(|m| m.id != id && takes(m, &p, self.lib).is_ok() && m.pass.as_ref().is_some_and(|x| x.to.is_none()) && self.s.gets(&self.r, self.lib, m, &p)).map(|m| m.id);
         if let Some(x) = from.and_then(|f| self.r.mechanism_mut(f)).and_then(|m| m.pass.as_mut()) { x.to = Some(id); }
     }
@@ -907,12 +977,70 @@ impl<'a> Maker<'a> {
     }
 }
 
+/// An intake that would keep this piece hands it to a claw that takes it. Returns the claw's name.
+pub fn hand_over(r: &mut Robot, lib: &Library, piece: &str) -> Option<String> {
+    let p = lib.piece(piece)?;
+    let claw = r.mechanisms.iter().find(|m| m.kind == MechKind::Claw && takes(m, p, lib).is_ok()).map(|m| (m.id, m.name.clone()))?;
+    let from = r.mechanisms.iter_mut().find(|m| m.kind == MechKind::Intake && takes(m, p, lib).is_ok() && m.pass.as_ref().is_some_and(|x| x.to.is_none()))?;
+    from.pass.as_mut()?.to = Some(claw.0);
+    Some(claw.1)
+}
+
 fn lifts(kind: MechKind) -> bool { matches!(kind, MechKind::Elevator | MechKind::Arm | MechKind::FourBar) }
 
 impl Season {
     fn start_height(&self) -> f64 { self.pack.robot_size.as_ref().map_or(1.2, |s| s.start_height) - SPARE }
     /// as tall as it may ever be
     fn ceiling(&self) -> f64 { let s = self.pack.robot_size.as_ref(); s.and_then(|s| s.operating_height).map_or(f64::INFINITY, |h| h - SPARE) }
+
+    /// A mechanism fresh from the catalogue, on the chassis or on what carries it: sized for the
+    /// piece, and small and far enough in to start inside this game's limits.
+    pub fn start(&self, kind: MechKind, on: Option<Id>, piece: &str, r: &Robot, lib: &Library) -> Option<Fit> {
+        let mut t = Template::default_for(kind)?;
+        t.mount.on = on;
+        if on.is_some() { t.mount.offset = [0.0; 3]; }
+        // these usually ride on something: alone, they go where they can be seen
+        else if matches!(kind, MechKind::Claw | MechKind::Wrist | MechKind::Telescope) { t.mount.offset = [0.1, 0.0, 0.4]; }
+        let mut why = vec![];
+        if let Some(f) = fit(&t, piece, r, Some(&self.pack), lib) { t = f.template; why = f.why; }
+        let Some(size) = self.pack.robot_size.as_ref().filter(|_| on.is_none()) else { return Some(Fit { template: t, why }) };
+        // by itself, so a robot that's already too big doesn't squash it
+        let b = bare(r);
+        let limits = Limits::for_pose(size, true);
+        let (first, name) = (t.clone(), kind.label().to_lowercase());
+        let mut fits = false;
+        for _ in 0..40 {
+            let mut x = b.clone();
+            if templates::add(&mut x, t.clone()).is_err() { break; }
+            let m = Measurements::measure(&x, lib, &x.poses_at(&x.start_values()));
+            if limits.fits(&m) { fits = true; break; }
+            let tall = m.height() - limits.height.unwrap_or(f64::INFINITY);
+            if tall > 0.0 {
+                let drop = tall + 0.003;
+                match &mut t.params {
+                    Params::Elevator { height, travel, stages, .. } => { *height -= drop; *travel = travel.min(*stages as f64 * (*height - 0.2)); if *height < 0.35 { break; } }
+                    Params::Arm { length, .. } | Params::FourBar { length, .. } if t.mount.offset[2] - drop < 0.15 => *length *= 0.92,
+                    _ => t.mount.offset[2] -= drop,
+                }
+            }
+            for (side, (axis, way)) in [(0, -1.0), (0, 1.0), (1, -1.0), (1, 1.0)].into_iter().enumerate() {
+                let out = m.sides[side].metres - limits.extension;
+                if out > 0.0 { t.mount.offset[axis] += way * (out + 0.003); }
+            }
+        }
+        if !fits { why.push(format!("This {name} is too big to start inside {}'s limits, even folded up: make it smaller.", self.pack.name)); return Some(Fit { template: first, why }); }
+        if let (Params::Elevator { height: a, .. }, Params::Elevator { height: b, .. }) = (&first.params, &t.params) && a != b { why.push(format!("{} tall, so it starts under {}'s {:.0} in.", inches(*b), self.pack.name, size.start_height / IN)); }
+        else if t.mount.offset != first.mount.offset { why.push(format!("Placed where it starts inside {}'s limits.", self.pack.name)); }
+        Some(Fit { template: t, why })
+    }
+
+    /// A robot that does these jobs, from a bare drivetrain: the first way for each, in order.
+    pub fn make(&self, name: &str, needs: &[Need], lib: &Library) -> Robot {
+        let mut r = Robot::new(name);
+        for need in needs { if let Some(w) = self.ways(&r, lib, need).into_iter().next() { r = w.robot; } }
+        r.name = name.into();
+        r
+    }
 
     /// Ways to do a job, best first, each already checked. Empty: none that the app knows.
     pub fn ways(&self, r: &Robot, lib: &Library, need: &Need) -> Vec<Way> {
@@ -1104,13 +1232,7 @@ impl Season {
 
     /// An intake with nowhere to send its pieces hands them to a claw that takes them.
     fn hand_to_claw(&self, k: &mut Maker, piece: &str) {
-        let Some(p) = k.lib.piece(piece).cloned() else { return };
-        let claw = k.r.mechanisms.iter().find(|m| m.kind == MechKind::Claw && takes(m, &p, k.lib).is_ok()).map(|m| (m.id, m.name.clone()));
-        let from = k.r.mechanisms.iter().position(|m| m.kind == MechKind::Intake && takes(m, &p, k.lib).is_ok() && m.pass.as_ref().is_some_and(|x| x.to.is_none()));
-        if let (Some((claw, name)), Some(i)) = (claw, from) {
-            if let Some(x) = &mut k.r.mechanisms[i].pass { x.to = Some(claw); }
-            k.why.push(format!("It hands what it picks up to your {name}."));
-        }
+        if let Some(name) = hand_over(&mut k.r, k.lib, piece) { k.why.push(format!("It hands what it picks up to your {name}.")); }
     }
 
     fn hopper(&self, r: &Robot, lib: &Library, need: &Need, piece: &str) -> Vec<Way> {
