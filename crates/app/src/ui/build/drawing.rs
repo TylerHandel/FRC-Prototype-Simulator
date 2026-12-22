@@ -1261,6 +1261,42 @@ mod tests {
         assert!(sim::world::World::new(st.project(), &st.lib, sim::world::Scene::carpet()).is_ok());
     }
 
+    /// A hopper drawn as bare panels, a floor from the side and four walls from the top, keeps its
+    /// FUEL while the robot speeds up, stops and turns.
+    #[test]
+    fn a_hopper_drawn_with_five_lines_holds_fuel() {
+        let mut p = model::Project::new("hopper");
+        let r = &mut p.robot;
+        let bumper = r.frame.bumper_bottom + r.frame.bumper_height;
+        // the drawing's y runs down the screen
+        let floor = panel_between(r, View::Side, pos2(-0.25, -bumper as f32), pos2(0.25, -bumper as f32));
+        templates::add(r, floor).unwrap();
+        for (a, b) in [((-0.25, -0.3), (0.25, -0.3)), ((-0.25, 0.3), (0.25, 0.3)), ((-0.25, -0.3), (-0.25, 0.3)), ((0.25, -0.3), (0.25, 0.3))] {
+            let wall = panel_between(r, View::Top, Pos2::from(a), Pos2::from(b));
+            templates::add(r, wall).unwrap();
+        }
+        let lib = library::Library::builtin();
+        for full in [false, true] {
+            if full { for m in &mut p.robot.mechanisms { m.fidelity = model::Fidelity::Full; } }
+            let mut s = sim::world::Scene::carpet();
+            for i in 0..12 {
+                let at = [0.16 * f64::from(i % 3 - 1), 0.17 * (f64::from(i / 3 % 4) - 1.5), bumper + 0.09];
+                s.pieces.push(sim::world::Spawn { piece: "fuel-2026".into(), pos: at, quat: model::math::QI, lin: [0.0; 3], ang: [0.0; 3] });
+            }
+            let mut w = sim::world::World::new(&p, &lib, s).unwrap();
+            let mut widest: f64 = 0.0;
+            for drive in [[0.0; 3], [3.0, 0.0, 0.0], [0.0; 3], [0.0, 0.0, 4.0], [0.0; 3]] {
+                w.cmd.drive = drive;
+                let end = w.time + 0.7;
+                while w.time < end { w.step(); widest = widest.max(w.chassis_pose().pos[0]); }
+            }
+            assert!(widest > 0.8, "it drove: {widest}");
+            let back = w.chassis_pose().inverse();
+            let inside = w.piece_positions().iter().map(|x| back.apply(x.0)).filter(|x| x[0].abs() < 0.26 && x[1].abs() < 0.31 && x[2] > bumper).count();
+            assert_eq!(inside, 12, "full {full}: some fell out");
+        }
+    }
+
     #[test]
     fn assemble_resize_and_reopen_from_the_palette() {
         let ctx = Context::default();
