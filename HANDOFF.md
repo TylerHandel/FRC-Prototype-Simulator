@@ -4,10 +4,10 @@ For the next person or AI picking this up. Read this first, then `docs/SPEC.md` 
 should behave, what's missing, and the order to build it), then `PLAN.md` (the design, every
 decision, and a "Progress" section with what was measured), then the docs they point to.
 
-Last updated 2026-12-22. State: milestones **M0 to M6 are done** and released as **v0.1.3**. A
+Last updated 2026-12-22. State: milestones **M0 to M6 are done**, and the latest release is **v0.1.4**. A
 December review fixed the bugs listed under "What's done" and wrote `docs/SPEC.md`. The spec's
-"before kickoff" list (its section 16) is done too, with a new Build workspace. All of that is on
-the work branch and not released yet. Kickoff is early January 2027.
+"before kickoff" list (its section 16) is done too, with a new Build workspace. All of that is in
+v0.1.4. Kickoff is early January 2027.
 
 ## What it is
 
@@ -32,7 +32,7 @@ battery, and whether it tips. The owner's main interest is comparing compliant w
   **`main` is the release branch**: every push to `main` builds and publishes a Windows release
   that installed copies update to by themselves. Only move `main` forward (fast-forward) to a
   commit whose CI has passed on Linux, macOS and Windows.
-- Releases: https://github.com/TylerHandel/FRC-Prototype-Simulator/releases (v0.1.1, 0.1.2, 0.1.3).
+- Releases: https://github.com/TylerHandel/FRC-Prototype-Simulator/releases (v0.1.1 to v0.1.4).
 
 | Folder | What's in it |
 |---|---|
