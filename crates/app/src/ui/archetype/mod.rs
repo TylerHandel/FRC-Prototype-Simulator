@@ -575,21 +575,14 @@ fn resize_chassis(st: &mut AppState, frame: model::Frame, what: &str) {
         return;
     }
     st.doc.edit(what, |p| {
+        let before = p.robot.clone();
         let r = &mut p.robot;
         let link = model::chassis_link(&frame);
         if let Some(chassis) = r.link_mut(CHASSIS) {
             *chassis = link;
         }
         r.frame = frame;
-        let roots: Vec<_> = r
-            .mechanisms
-            .iter()
-            .filter_map(|m| Some((m.id, m.template.clone()?)))
-            .filter(|(_, t)| t.mount.on.is_none())
-            .collect();
-        for (id, t) in roots {
-            let _ = templates::rebuild(r, id, t);
-        }
+        let _ = templates::rebuild_all(r, &before);
     });
 }
 

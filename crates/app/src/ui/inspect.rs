@@ -2,7 +2,6 @@
 //! change reaches the running simulation at once (rule 5) and is one undo step (rule 7).
 use bevy_egui::egui::{self, RichText, Ui};
 use library::units::Kind;
-use model::templates::Template;
 use super::template_fields::template_fields;
 use model::*;
 
@@ -45,6 +44,7 @@ fn robot(ui: &mut Ui, st: &mut AppState) {
     ch |= num_row(ui, "Chassis CoM height", "How high the chassis's own centre of mass sits", &mut f.chassis_com_height, Kind::Length, len);
     if ch {
         st.doc.edit("~Frame", |p| {
+            let before = p.robot.clone();
             p.robot.frame = f.clone();
             if let Some(c) = p.robot.links.iter().position(|l| l.id == CHASSIS) {
                 let parts = p.robot.links[c].parts.clone();
@@ -54,8 +54,7 @@ fn robot(ui: &mut Ui, st: &mut AppState) {
                 p.robot.links[c] = l;
             }
             // mechanisms sit relative to the frame: rebuild them
-            let ids: Vec<(Id, Template)> = p.robot.mechanisms.iter().filter_map(|m| m.template.clone().map(|t| (m.id, t))).collect();
-            for (id, t) in ids { let _ = templates::rebuild(&mut p.robot, id, t); }
+            let _ = templates::rebuild_all(&mut p.robot, &before);
         });
     }
     heading(ui, "Weight");

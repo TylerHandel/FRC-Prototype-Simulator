@@ -4,6 +4,7 @@
 use crate::math::{self, axis_angle, norm, scale, V3};
 use crate::*;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
 
 const IN: f64 = 0.0254;
 const DEG: f64 = std::f64::consts::PI / 180.0;
@@ -191,37 +192,71 @@ pub fn can_mount(r: &Robot, child: Id, mut parent: Option<Id>) -> bool {
     false
 }
 
-/// Rebuilds a template mechanism after its numbers changed, keeping the ids of what it made.
+/// Rebuilds a template mechanism after its numbers changed. Each part it makes keeps the id of the
+/// part that played its role, so presets and bindings still point at the same drives, and the
+/// owner's own edits to those parts (gains, limits, names, masses) are kept.
 pub fn rebuild(r: &mut Robot, id: Id, t: Template) -> anyhow::Result<()> {
-    // Beam endpoints are stored in design coordinates. Keep their local positions even
-    // when an edit rotates a carrier several levels above the sensor's own link.
-    let mut beams = Vec::new();
-    for (i, sensor) in r.sensors.iter().enumerate() {
-        let Sensor::BeamBreak { link, from, to, .. } = sensor else { continue };
-        let Some(m) = r.mechanism_of_link(*link) else { continue };
-        if can_mount(r, id, Some(m.id)) { continue; }
-        if let Some(t) = &m.template {
-            let frame = geometry_pose(r, t);
-            beams.push((i, m.id, frame, *from, *to));
+    // What the templates in this assembly make as they stand, before anything changes: the common
+    // ancestor that tells the owner's own edits (kept) from the template's numbers (redone).
+    let mut bases = HashMap::new();
+    collect_bases(r, id, &mut bases);
+    let beams = beams_on(r, id);
+    rebuild_tree(r, id, t, &bases)?;
+    move_beams(r, beams);
+    Ok(())
+}
+
+/// Rebuilds every mechanism on the chassis, and everything mounted on them, after a change to the
+/// robot they sit on (its frame). `before` is the robot as it was before that change: what the
+/// templates made on it tells the owner's edits, which are kept, from the templates' own numbers.
+pub fn rebuild_all(r: &mut Robot, before: &Robot) -> anyhow::Result<()> {
+    let roots: Vec<(Id, Template)> = r.mechanisms.iter().filter_map(|m| Some((m.id, m.template.clone()?))).filter(|(_, t)| t.mount.on.is_none()).collect();
+    let mut result = Ok(());
+    for (id, t) in roots {
+        let mut bases = HashMap::new();
+        collect_bases(before, id, &mut bases);
+        let beams = beams_on(before, id);
+        match rebuild_tree(r, id, t, &bases) {
+            Ok(()) => move_beams(r, beams),
+            Err(e) => if result.is_ok() { result = Err(e); },
         }
     }
-    rebuild_tree(r, id, t)?;
+    result
+}
+
+/// Beam endpoints are stored in design coordinates. Keep their local positions even when an edit
+/// rotates a carrier several levels above the sensor's own link: each beam on the assembly at `id`,
+/// with its owner's placement on `before`.
+fn beams_on(before: &Robot, id: Id) -> Vec<(usize, Id, Pose, V3, V3)> {
+    let mut beams = Vec::new();
+    for (i, sensor) in before.sensors.iter().enumerate() {
+        let Sensor::BeamBreak { link, from, to, .. } = sensor else { continue };
+        let Some(m) = before.mechanism_of_link(*link) else { continue };
+        if can_mount(before, id, Some(m.id)) { continue; }
+        if let Some(t) = &m.template { beams.push((i, m.id, geometry_pose(before, t), *from, *to)); }
+    }
+    beams
+}
+
+fn move_beams(r: &mut Robot, beams: Vec<(usize, Id, Pose, V3, V3)>) {
     for (i, owner, old, a, b) in beams {
         let Some(t) = r.mechanism(owner).and_then(|m| m.template.as_ref()) else { continue };
         let new = geometry_pose(r, t);
-        if new != old && let Sensor::BeamBreak { from, to, .. } = &mut r.sensors[i] {
+        if new != old && let Some(Sensor::BeamBreak { from, to, .. }) = r.sensors.get_mut(i) {
             let change = new.mul(&old.inverse());
             *from = change.apply(a);
             *to = change.apply(b);
         }
     }
-    Ok(())
 }
 
-fn rebuild_tree(r: &mut Robot, id: Id, t: Template) -> anyhow::Result<()> {
+fn rebuild_tree(r: &mut Robot, id: Id, t: Template, bases: &HashMap<Id, Parts>) -> anyhow::Result<()> {
     anyhow::ensure!(can_mount(r, id, t.mount.on), "Choose a mount outside this mechanism's own assembly.");
     let old = r.mechanism(id).cloned().ok_or_else(|| anyhow::anyhow!("no mechanism {id}"))?;
-    let mut ids = Ids::from_mechanism(r, &old);
+    let ours = parts(r, &old);
+    let base = bases.get(&id);
+    // each part keeps the id of the part that played its role (by its template name in the base)
+    let mut ids = match base { Some(base) => Ids::by_role(base, &ours), None => Ids::in_order(&ours) };
     let (name, fidelity, color) = (old.name.clone(), old.fidelity, old.color.clone());
     // mechanisms mounted on this one keep their mount
     let children: Vec<Id> = r.mechanisms.iter().filter(|m| m.template.as_ref().is_some_and(|t| t.mount.on == Some(id))).map(|m| m.id).collect();
@@ -230,7 +265,7 @@ fn rebuild_tree(r: &mut Robot, id: Id, t: Template) -> anyhow::Result<()> {
     if let Some(Params::Elevator { travel, stages, .. }) = old.template.as_ref().map(|t| &t.params)
         && let Params::Elevator { travel: new_travel, stages: new_stages, .. } = &t.params
     {
-        let drive = ids.drives.first().copied();
+        let drive = ours.drives.first().map(|d| d.id);
         for p in &mut presets {
             let fraction = match p.name.as_str() { "Elevator up" => 1.0, "Elevator mid" => 0.5, _ => continue };
             if let [target] = p.targets.as_mut_slice() && Some(target.drive) == drive
@@ -241,23 +276,137 @@ fn rebuild_tree(r: &mut Robot, id: Id, t: Template) -> anyhow::Result<()> {
         }
     }
     let bindings = r.controls.bindings.clone();
+    let (n_presets, n_bindings) = (r.controls.presets.len(), r.controls.bindings.len());
     remove_owned(r, &old);
     let at = r.mechanisms.iter().position(|m| m.id == id).unwrap_or(r.mechanisms.len());
     r.mechanisms.retain(|m| m.id != id);
     build(r, id, t, &mut ids)?;
+    // the owner's edits since the template last built it, field by field, over the new build
+    if let Some(base) = base { keep_edits(r, id, &ours, base); }
     // put it back where it was, with its own name, fidelity and color
     if let Some(i) = r.mechanisms.iter().position(|m| m.id == id) {
         let mut m = r.mechanisms.remove(i);
-        m.name = name; m.fidelity = fidelity; m.color = color;
+        if base.is_none() { m.name = name; m.fidelity = fidelity; m.color = color; }
         r.mechanisms.insert(at.min(r.mechanisms.len()), m);
     }
+    // The owner's presets and bindings, less what pointed at parts that are gone, and what the
+    // build added for parts that are new (a deploy pivot's "out" and "in").
     let drives: Vec<Id> = r.drives.iter().map(|d| d.id).collect();
-    r.controls.presets = presets.into_iter().map(|mut p| { p.targets.retain(|t| drives.contains(&t.drive)); p }).collect();
-    r.controls.bindings = bindings.into_iter().filter(|b| match &b.action { Action::Run { drive, .. } => drives.contains(drive), _ => true }).collect();
+    let added_presets = r.controls.presets.split_off(n_presets.min(r.controls.presets.len()));
+    let added_bindings = r.controls.bindings.split_off(n_bindings.min(r.controls.bindings.len()));
+    r.controls.presets = presets.into_iter().filter_map(|mut p| {
+        let had = !p.targets.is_empty();
+        p.targets.retain(|t| drives.contains(&t.drive));
+        (!had || !p.targets.is_empty()).then_some(p)
+    }).chain(added_presets).collect();
+    let presets: Vec<Id> = r.controls.presets.iter().map(|p| p.id).collect();
+    r.controls.bindings = bindings.into_iter().filter(|b| match &b.action {
+        Action::Run { drive, .. } => drives.contains(drive),
+        Action::Preset { preset } => presets.contains(preset),
+        _ => true,
+    }).collect();
+    for b in added_bindings { if !r.controls.bindings.iter().any(|x| x.button == b.button) { r.controls.bindings.push(b); } }
     for c in children {
-        if let Some(t) = r.mechanism(c).and_then(|m| m.template.clone()) { rebuild_tree(r, c, t)?; }
+        if let Some(t) = r.mechanism(c).and_then(|m| m.template.clone()) { rebuild_tree(r, c, t, bases)?; }
     }
     Ok(())
+}
+
+/// One mechanism's parts, by kind.
+#[derive(Debug, Clone)]
+struct Parts { mech: Mechanism, links: Vec<Link>, joints: Vec<Joint>, drives: Vec<Drive>, shafts: Vec<Shaft>, rollers: Vec<Roller> }
+
+fn parts(r: &Robot, m: &Mechanism) -> Parts {
+    let joints: Vec<Joint> = r.joints.iter().filter(|j| m.links.contains(&j.child)).cloned().collect();
+    let shafts: Vec<Shaft> = r.shafts.iter().filter(|s| m.links.contains(&s.link)).cloned().collect();
+    let (jids, sids): (Vec<Id>, Vec<Id>) = (joints.iter().map(|j| j.id).collect(), shafts.iter().map(|s| s.id).collect());
+    Parts {
+        mech: m.clone(),
+        links: m.links.iter().filter_map(|l| r.link(*l).cloned()).collect(),
+        drives: r.drives.iter().filter(|d| match d.target { DriveTarget::Joint { joint, .. } => jids.contains(&joint), DriveTarget::Shaft { shaft } => sids.contains(&shaft) }).cloned().collect(),
+        rollers: r.rollers.iter().filter(|x| sids.contains(&x.shaft)).cloned().collect(),
+        joints, shafts,
+    }
+}
+
+/// What a mechanism's template, as it stands, makes on this robot, each part with the id it was
+/// given the last time the template built it: the parts before the owner's edits.
+fn base_parts(r: &Robot, old: &Mechanism) -> Option<Parts> {
+    let t = old.template.clone()?;
+    let made = |ids: &mut Ids| -> Option<Parts> {
+        let mut b = r.clone();
+        remove_owned(&mut b, old);
+        b.mechanisms.retain(|m| m.id != old.id);
+        build(&mut b, old.id, t.clone(), ids).ok()?;
+        let m = b.mechanism(old.id)?.clone();
+        Some(parts(&b, &m))
+    };
+    // the names the template gives its parts, in the order it makes them; then the same build with
+    // each part taking the id of the part of the mechanism that has its name, and the parts the
+    // owner renamed taking the ids left over, in order (a part the owner deleted gets a new id)
+    let names = made(&mut Ids::default())?;
+    made(&mut Ids::planned(&names, &parts(r, old)))
+}
+
+/// The bases of a mechanism and of everything mounted on it, from the robot as it is now.
+fn collect_bases(r: &Robot, id: Id, out: &mut HashMap<Id, Parts>) {
+    if out.contains_key(&id) { return; }
+    if let Some(p) = r.mechanism(id).and_then(|m| base_parts(r, m)) { out.insert(id, p); }
+    let children: Vec<Id> = r.mechanisms.iter().filter(|m| m.template.as_ref().is_some_and(|t| t.mount.on == Some(id))).map(|m| m.id).collect();
+    for c in children { collect_bases(r, c, out); }
+}
+
+/// A three-way merge, field by field: where the owner changed a field from what the template made
+/// (`ours` against `base`), theirs is kept; everywhere else the new build's (`theirs`) stands.
+/// Fields named in `structural` always come from the new build.
+fn merged<T: Serialize + serde::de::DeserializeOwned + Clone>(ours: &T, base: &T, theirs: &T, structural: &[&str]) -> T {
+    let (Ok(o), Ok(b), Ok(t)) = (serde_json::to_value(ours), serde_json::to_value(base), serde_json::to_value(theirs)) else { return theirs.clone() };
+    serde_json::from_value(merge_value(&o, &b, t, structural)).unwrap_or_else(|_| theirs.clone())
+}
+
+/// Objects with the same fields on all three sides (a drive's gains, a pickup's box) merge field by
+/// field; anything else (a list, a number, an enum that changed variant) is taken whole.
+fn merge_value(o: &serde_json::Value, b: &serde_json::Value, t: serde_json::Value, structural: &[&str]) -> serde_json::Value {
+    use serde_json::Value;
+    if o == b { return t; }
+    let (Value::Object(oo), Value::Object(bo), Value::Object(mut to)) = (o, b, t.clone()) else { return o.clone() };
+    let same_shape = oo.keys().eq(bo.keys()) && bo.keys().eq(to.keys());
+    if !same_shape && structural.is_empty() { return o.clone(); }
+    let keys: std::collections::BTreeSet<String> = oo.keys().chain(bo.keys()).cloned().collect();
+    for k in keys {
+        if structural.contains(&k.as_str()) { continue; }
+        match (oo.get(&k), bo.get(&k)) {
+            (Some(ov), Some(bv)) => {
+                let tv = to.get(&k).cloned().unwrap_or(Value::Null);
+                to.insert(k, merge_value(ov, bv, tv, &[]));
+            }
+            (Some(ov), None) => { to.insert(k, ov.clone()); }
+            (None, Some(_)) => { to.remove(&k); }
+            (None, None) => {}
+        }
+    }
+    Value::Object(to)
+}
+
+/// Carries the owner's edits (a drive's gains, limits and name, a joint's damping, a link's mass, a
+/// roller's wheel, the mechanism's pickup) from `ours` over the rebuilt parts, against `base`.
+fn keep_edits(r: &mut Robot, id: Id, ours: &Parts, base: &Parts) {
+    fn each<T: Serialize + serde::de::DeserializeOwned + Clone>(new: &mut [T], ours: &[T], base: &[T], id_of: impl Fn(&T) -> Id) {
+        for x in new.iter_mut() {
+            let i = id_of(x);
+            if let (Some(o), Some(b)) = (ours.iter().find(|o| id_of(o) == i), base.iter().find(|b| id_of(b) == i)) {
+                *x = merged(o, b, x, &["id"]);
+            }
+        }
+    }
+    each(&mut r.links, &ours.links, &base.links, |x| x.id);
+    each(&mut r.joints, &ours.joints, &base.joints, |x| x.id);
+    each(&mut r.drives, &ours.drives, &base.drives, |x| x.id);
+    each(&mut r.shafts, &ours.shafts, &base.shafts, |x| x.id);
+    each(&mut r.rollers, &ours.rollers, &base.rollers, |x| x.id);
+    if let Some(m) = r.mechanisms.iter_mut().find(|m| m.id == id) {
+        *m = merged(&ours.mech, &base.mech, m, &["id", "kind", "links", "template"]);
+    }
 }
 
 fn remove_owned(r: &mut Robot, m: &Mechanism) {
@@ -274,22 +423,67 @@ fn remove_owned(r: &mut Robot, m: &Mechanism) {
     });
 }
 
-/// Ids handed out in the order a template makes things, reusing a mechanism's old ones first.
+/// Ids for the parts a template makes. A rebuild gives each part the id of the part that played
+/// the same role (the same kind of part with the same template name), so presets, bindings and
+/// edits follow the role, not the order the parts happen to be made in.
 #[derive(Default)]
-struct Ids { links: Vec<Id>, joints: Vec<Id>, drives: Vec<Id>, shafts: Vec<Id>, rollers: Vec<Id> }
+struct Ids { plan: HashMap<PartKind, VecDeque<Option<Id>>>, roles: HashMap<(PartKind, String), VecDeque<Id>>, order: HashMap<PartKind, VecDeque<Id>> }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum PartKind { Link, Joint, Drive, Shaft, Roller }
 
 impl Ids {
-    fn from_mechanism(r: &Robot, m: &Mechanism) -> Self {
-        let joints = r.joints.iter().filter(|j| m.links.contains(&j.child)).map(|j| j.id).collect::<Vec<_>>();
-        let shafts = r.shafts.iter().filter(|s| m.links.contains(&s.link)).map(|s| s.id).collect::<Vec<_>>();
-        Ids {
-            links: m.links.clone(),
-            drives: r.drives.iter().filter(|d| match d.target { DriveTarget::Joint { joint, .. } => joints.contains(&joint), DriveTarget::Shaft { shaft } => shafts.contains(&shaft) }).map(|d| d.id).collect(),
-            rollers: r.rollers.iter().filter(|x| shafts.contains(&x.shaft)).map(|x| x.id).collect(),
-            joints, shafts,
-        }
+    /// the ids `ours` has, by the name each one's part has in `names` (the base build, whose names
+    /// are the template's even where the owner renamed a part)
+    fn by_role(names: &Parts, ours: &Parts) -> Self {
+        let mut ids = Ids::default();
+        let mut add = |kind: PartKind, list: Vec<(Id, &str)>, have: Vec<Id>| {
+            for (id, name) in list { if have.contains(&id) { ids.roles.entry((kind, name.to_string())).or_default().push_back(id); } }
+        };
+        add(PartKind::Link, names.links.iter().map(|x| (x.id, x.name.as_str())).collect(), ours.links.iter().map(|x| x.id).collect());
+        add(PartKind::Joint, names.joints.iter().map(|x| (x.id, x.name.as_str())).collect(), ours.joints.iter().map(|x| x.id).collect());
+        add(PartKind::Drive, names.drives.iter().map(|x| (x.id, x.name.as_str())).collect(), ours.drives.iter().map(|x| x.id).collect());
+        add(PartKind::Shaft, names.shafts.iter().map(|x| (x.id, x.name.as_str())).collect(), ours.shafts.iter().map(|x| x.id).collect());
+        add(PartKind::Roller, names.rollers.iter().map(|x| (x.id, x.name.as_str())).collect(), ours.rollers.iter().map(|x| x.id).collect());
+        ids
     }
-    fn take(v: &mut Vec<Id>, r: &mut Robot) -> Id { if v.is_empty() { r.id() } else { v.remove(0) } }
+    /// the ids `p` has, handed out again in the order its template makes things (how it was built)
+    fn in_order(p: &Parts) -> Self {
+        let mut ids = Ids::default();
+        ids.order.insert(PartKind::Link, p.links.iter().map(|x| x.id).collect());
+        ids.order.insert(PartKind::Joint, p.joints.iter().map(|x| x.id).collect());
+        ids.order.insert(PartKind::Drive, p.drives.iter().map(|x| x.id).collect());
+        ids.order.insert(PartKind::Shaft, p.shafts.iter().map(|x| x.id).collect());
+        ids.order.insert(PartKind::Roller, p.rollers.iter().map(|x| x.id).collect());
+        ids
+    }
+    /// for a build that makes the parts in `made`: each gets the id of the part in `ours` with its
+    /// name, and the rest the ids of the parts of `ours` no name matched, in order
+    fn planned(made: &Parts, ours: &Parts) -> Self {
+        fn plan(made: Vec<&str>, ours: Vec<(Id, &str)>) -> VecDeque<Option<Id>> {
+            let mut free: Vec<Option<(Id, &str)>> = ours.into_iter().map(Some).collect();
+            let mut slots: Vec<Option<Id>> = made.iter().map(|n| {
+                let i = free.iter().position(|f| f.is_some_and(|(_, m)| m == *n))?;
+                free[i].take().map(|(id, _)| id)
+            }).collect();
+            let mut rest = free.into_iter().flatten().map(|(id, _)| id);
+            for slot in &mut slots { if slot.is_none() { *slot = rest.next(); } }
+            slots.into()
+        }
+        let mut ids = Ids::default();
+        ids.plan.insert(PartKind::Link, plan(made.links.iter().map(|x| x.name.as_str()).collect(), ours.links.iter().map(|x| (x.id, x.name.as_str())).collect()));
+        ids.plan.insert(PartKind::Joint, plan(made.joints.iter().map(|x| x.name.as_str()).collect(), ours.joints.iter().map(|x| (x.id, x.name.as_str())).collect()));
+        ids.plan.insert(PartKind::Drive, plan(made.drives.iter().map(|x| x.name.as_str()).collect(), ours.drives.iter().map(|x| (x.id, x.name.as_str())).collect()));
+        ids.plan.insert(PartKind::Shaft, plan(made.shafts.iter().map(|x| x.name.as_str()).collect(), ours.shafts.iter().map(|x| (x.id, x.name.as_str())).collect()));
+        ids.plan.insert(PartKind::Roller, plan(made.rollers.iter().map(|x| x.name.as_str()).collect(), ours.rollers.iter().map(|x| (x.id, x.name.as_str())).collect()));
+        ids
+    }
+    fn take(&mut self, r: &mut Robot, kind: PartKind, name: &str) -> Id {
+        if let Some(slot) = self.plan.get_mut(&kind).and_then(VecDeque::pop_front) { return slot.unwrap_or_else(|| r.id()); }
+        if let Some(id) = self.roles.get_mut(&(kind, name.to_string())).and_then(VecDeque::pop_front) { return id; }
+        if let Some(id) = self.order.get_mut(&kind).and_then(VecDeque::pop_front) { return id; }
+        r.id()
+    }
 }
 
 fn bx(name: &str, center: V3, size: V3, color: &str) -> Shape {
@@ -297,27 +491,27 @@ fn bx(name: &str, center: V3, size: V3, color: &str) -> Shape {
 }
 
 fn link(r: &mut Robot, ids: &mut Ids, name: &str, shapes: Vec<Shape>, mass: f64, color: &str) -> Id {
-    let id = Ids::take(&mut ids.links, r);
+    let id = ids.take(r, PartKind::Link, name);
     r.links.push(Link { id, name: name.into(), shapes, parts: vec![], mass: Some(mass), color: color.into(), collision: Collision::Simple, material: None });
     id
 }
 
 #[allow(clippy::too_many_arguments)]
 fn joint(r: &mut Robot, ids: &mut Ids, name: &str, kind: JointKind, parent: Id, child: Id, anchor: V3, axis: V3, range: Option<[f64; 2]>, initial: f64) -> Id {
-    let id = Ids::take(&mut ids.joints, r);
+    let id = ids.take(r, PartKind::Joint, name);
     r.joints.push(Joint { id, name: name.into(), kind, parent, child, anchor, axis, range, initial, damping: 0.0, friction: 0.0, follows: None, spring: None, source: "template".into() });
     id
 }
 
 #[allow(clippy::too_many_arguments)]
 fn drive(r: &mut Robot, ids: &mut Ids, name: &str, motor: &str, count: u32, ratio: f64, target: DriveTarget, control: Control, stator: f64) -> Id {
-    let id = Ids::take(&mut ids.drives, r);
+    let id = ids.take(r, PartKind::Drive, name);
     r.drives.push(Drive { id, name: name.into(), motor: motor.into(), count, ratio, efficiency: 0.9, stator_limit: stator, supply_limit: 60.0, target, control, brake: true });
     id
 }
 
 fn shaft(r: &mut Robot, ids: &mut Ids, name: &str, on: Id, inertia: f64) -> Id {
-    let id = Ids::take(&mut ids.shafts, r);
+    let id = ids.take(r, PartKind::Shaft, name);
     r.shafts.push(Shaft { id, name: name.into(), link: on, inertia, drag: 2e-4 });
     id
 }
@@ -329,16 +523,17 @@ fn rollers(r: &mut Robot, ids: &mut Ids, name: &str, sh: Id, center: V3, axis: V
     let a = norm(axis);
     for i in 0..n {
         let f = if n == 1 { 0.0 } else { (i as f64 / (n - 1) as f64 - 0.5) * (width - wheel_width) };
-        let id = Ids::take(&mut ids.rollers, r);
-        r.rollers.push(Roller { id, name: if n == 1 { name.into() } else { format!("{name} {}", i + 1) }, shaft: sh, ratio: 1.0,
+        let roller_name = if n == 1 { name.to_string() } else { format!("{name} {}", i + 1) };
+        let id = ids.take(r, PartKind::Roller, &roller_name);
+        r.rollers.push(Roller { id, name: roller_name, shaft: sh, ratio: 1.0,
             center: math::add(center, scale(a, f)), axis: a, width: if n == 1 { width } else { wheel_width }, wheel: wheel.into(), diameter: None,
             kind: RollerKind::Plain, part: None });
     }
 }
 
 fn wheel_size(wheel: &str) -> (f64, f64) {
-    let lib = library::Library::builtin();
-    lib.wheel(wheel).map_or((0.0254, 0.0254), |w| (w.radius(), w.width()))
+    static LIB: std::sync::OnceLock<library::Library> = std::sync::OnceLock::new();
+    LIB.get_or_init(library::Library::builtin).wheel(wheel).map_or((0.0254, 0.0254), |w| (w.radius(), w.width()))
 }
 
 fn build(r: &mut Robot, id: Id, t: Template, ids: &mut Ids) -> anyhow::Result<()> {
@@ -699,6 +894,119 @@ mod tests {
         let followers = r.joints.iter().filter(|j| j.follows.is_some()).count();
         assert_eq!(followers, 2);
         assert!(crate::validate::issues(&r, &library::Library::builtin()).iter().all(|i| i.severity != crate::validate::Severity::Error));
+    }
+
+    /// Ticking "Pivots out" adds a deploy joint and motor ahead of the rollers. Each part keeps
+    /// the id of its role, so the triggers still run the rollers; the owner's edits to the rollers
+    /// (a new name, a current limit, coast) and to the intake (its mass) survive; and the new
+    /// pivot gets its "out" and "in" presets. Unticking it takes them away again.
+    #[test]
+    fn pivots_out_keeps_roles_edits_and_bindings() {
+        let mut r = Robot::new("t");
+        let i = add(&mut r, Template::intake_default()).unwrap();
+        let rollers = r.drives.iter().find(|d| d.name == "Intake rollers").unwrap().id;
+        let runs = |r: &Robot| r.controls.bindings.iter().filter_map(|b| match b.action { Action::Run { drive, .. } => Some((b.button, drive)), _ => None }).collect::<Vec<_>>();
+        let before = runs(&r);
+        assert!(!before.is_empty() && before.iter().all(|(_, d)| *d == rollers));
+        // the owner's own edits, in the inspector
+        let d = r.drives.iter_mut().find(|d| d.id == rollers).unwrap();
+        d.name = "Rollers".into();
+        d.stator_limit = 25.0;
+        d.brake = false;
+        let body = r.mechanism(i).unwrap().links[0];
+        r.links.iter_mut().find(|l| l.id == body).unwrap().mass = Some(2.5);
+        let mut t = r.mechanism(i).unwrap().template.clone().unwrap();
+        let Params::Intake { deploy, .. } = &mut t.params else { panic!() };
+        *deploy = true;
+        rebuild(&mut r, i, t.clone()).unwrap();
+        let d = r.drive(rollers).expect("the rollers keep their drive's id");
+        assert!(matches!(d.target, DriveTarget::Shaft { .. }), "and it still drives the rollers");
+        assert_eq!((d.name.as_str(), d.stator_limit, d.brake), ("Rollers", 25.0, false), "the owner's edits survive");
+        assert_eq!(runs(&r), before, "the triggers still run the rollers");
+        assert_eq!(r.links.iter().find(|l| l.id == body).unwrap().mass, Some(2.5));
+        let deploy_motor = r.drives.iter().find(|d| d.name == "Intake deploy motor").unwrap().id;
+        assert_ne!(deploy_motor, rollers);
+        let out = r.controls.presets.iter().find(|p| p.name == "Intake out").expect("the new pivot's presets");
+        assert_eq!(out.targets[0].drive, deploy_motor);
+        // and back
+        let Params::Intake { deploy, .. } = &mut t.params else { panic!() };
+        *deploy = false;
+        rebuild(&mut r, i, t).unwrap();
+        assert!(r.drive(deploy_motor).is_none());
+        assert!(!r.controls.presets.iter().any(|p| p.name == "Intake out"), "presets for a pivot that's gone go with it");
+        assert!(r.controls.bindings.iter().all(|b| !matches!(b.action, Action::Preset { preset } if !r.controls.presets.iter().any(|p| p.id == preset))));
+        assert_eq!(runs(&r), before);
+        assert_eq!(r.drive(rollers).unwrap().stator_limit, 25.0);
+    }
+
+    /// A part the owner deleted comes back on a rebuild (as it always did), without doubling up
+    /// the parts that stayed.
+    #[test]
+    fn a_deleted_roller_comes_back_once() {
+        let mut r = Robot::new("t");
+        let i = add(&mut r, Template::intake_default()).unwrap();
+        let n = r.rollers.len();
+        assert!(n >= 2);
+        let gone = r.rollers.remove(0);
+        let mut t = r.mechanism(i).unwrap().template.clone().unwrap();
+        let Params::Intake { ratio, .. } = &mut t.params else { panic!() };
+        *ratio += 1.0;
+        rebuild(&mut r, i, t).unwrap();
+        assert_eq!(r.rollers.len(), n);
+        let mut names: Vec<&str> = r.rollers.iter().map(|x| x.name.as_str()).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), n, "one of each");
+        assert!(r.rollers.iter().any(|x| x.name == gone.name));
+    }
+
+    /// One tuned gain keeps that gain, not the whole controller: here the template's numbers stay
+    /// in the fields beside it.
+    #[test]
+    fn a_tuned_gain_merges_by_field() {
+        let o = Control::Position { kp: 40.0, ki: 0.0, kd: 0.0, ks: 0.0, kg: 0.5, kv: 0.0, cruise: 0.0, accel: 0.0 };
+        let b = Control::Position { kp: 10.0, ki: 0.0, kd: 0.0, ks: 0.0, kg: 0.5, kv: 0.0, cruise: 0.0, accel: 0.0 };
+        let t = Control::Position { kp: 10.0, ki: 0.0, kd: 0.0, ks: 0.0, kg: 0.8, kv: 0.0, cruise: 0.0, accel: 0.0 };
+        let Control::Position { kp, kg, .. } = merged(&o, &b, &t, &[]) else { panic!() };
+        assert_eq!((kp, kg), (40.0, 0.8));
+        // a change of kind is taken whole
+        assert_eq!(merged(&o, &b, &Control::Ideal, &[]), o);
+        assert_eq!(merged(&b, &b, &Control::Ideal, &[]), Control::Ideal);
+    }
+
+    /// A longer frame moves the intake out with the bumper, and keeps the owner's edits: the base
+    /// is what the template made on the old frame, not the new one.
+    #[test]
+    fn a_new_frame_moves_mechanisms_and_keeps_edits() {
+        let mut r = Robot::new("t");
+        add(&mut r, Template::intake_default()).unwrap();
+        let front = |r: &Robot| r.rollers.iter().map(|x| x.center[0]).fold(f64::MIN, f64::max);
+        let x0 = front(&r);
+        r.drives[0].stator_limit = 22.0;
+        let before = r.clone();
+        r.frame.length += 0.2;
+        rebuild_all(&mut r, &before).unwrap();
+        assert!((front(&r) - x0 - 0.1).abs() < 1e-6, "the intake moved out with the frame's front: {} -> {}", x0, front(&r));
+        assert_eq!(r.drives[0].stator_limit, 22.0);
+    }
+
+    /// A template change still reaches the fields the owner left alone: a taller elevator's stage
+    /// joints get the new travel, while the owner's tuned gains on its motor stay.
+    #[test]
+    fn a_rebuild_takes_new_numbers_where_the_owner_left_them() {
+        let mut r = Robot::new("t");
+        let e = add(&mut r, Template::elevator_default()).unwrap();
+        let motor = r.drives[0].id;
+        let tuned = Control::Position { kp: 40.0, ki: 0.0, kd: 1.0, ks: 0.1, kg: 0.4, kv: 2.0, cruise: 2.0, accel: 6.0 };
+        r.drives[0].control = tuned.clone();
+        let top = |r: &Robot| r.joints.iter().filter_map(|j| j.range).map(|x| x[1]).fold(0.0, f64::max);
+        let before = top(&r);
+        let mut t = r.mechanism(e).unwrap().template.clone().unwrap();
+        let Params::Elevator { travel, .. } = &mut t.params else { panic!() };
+        *travel += 0.2;
+        rebuild(&mut r, e, t).unwrap();
+        assert!(top(&r) > before + 0.05, "the new travel reached the joints");
+        assert_eq!(r.drive(motor).unwrap().control, tuned, "the tuned gains stay");
     }
 
     #[test]
