@@ -126,6 +126,9 @@ struct ShaftRt {
     omega_before: f64, driven_step: bool,
 }
 
+/// A flywheel this close to the speed it was asked for shoots. (A shot 6 % slow falls a foot short.)
+pub const UP_TO_SPEED: f64 = 0.97;
+
 /// A shaft's next speed: the motor's torque and its back-EMF slope `kd`, the pieces' torque and
 /// the tread's stiffness, and drag, all implicit where they depend on the speed (a light idler
 /// gripped by many slices is stiff, and would ring if stepped explicitly).
@@ -179,7 +182,9 @@ pub enum PieceWhere { Free, Held { mech: Id }, Scored, Parked }
 #[derive(Debug, Clone)]
 struct PieceRt { kind: usize, jnt: usize, body: usize, at: PieceWhere, counted_on_field: bool, shown: Pose, park: V3, soft_geom: Option<usize>, collides: bool,
     /// pickups leave it alone until then: it was just let go or shot
-    loose_until: f64 }
+    loose_until: f64,
+    /// just shot: clear of the robot until then
+    leaving: Option<f64> }
 
 /// Concept: how fast a piece travels from one mechanism to the next, m/s, and how long one takes to
 /// settle into its place.
@@ -668,7 +673,7 @@ impl World {
             let body = engine.id(Obj::Body, &format!("p{i}")).unwrap();
             let parked = s.pos[2] < -10.0;
             let geom = if kinds[piece_kind_idx[i]].soft() { (0..engine.ngeom()).find(|g| engine.geom_body(*g) == body) } else { None };
-            PieceRt { kind: piece_kind_idx[i], jnt, body, at: if parked { PieceWhere::Parked } else { PieceWhere::Free }, counted_on_field: false, shown: Pose::new(s.pos, s.quat), park: park_spot(i, &kinds[piece_kind_idx[i]]), soft_geom: geom, collides: !parked, loose_until: 0.0 }
+            PieceRt { kind: piece_kind_idx[i], jnt, body, at: if parked { PieceWhere::Parked } else { PieceWhere::Free }, counted_on_field: false, shown: Pose::new(s.pos, s.quat), park: park_spot(i, &kinds[piece_kind_idx[i]]), soft_geom: geom, collides: !parked, loose_until: 0.0, leaving: None }
         }).collect();
         for (i, s) in spawns.iter().enumerate() {
             if pieces[i].at == PieceWhere::Parked {
@@ -1090,7 +1095,7 @@ impl World {
         });
         for pi in 0..self.pieces.len() {
             let Some(pg) = self.pieces[pi].soft_geom else { continue };
-            if self.pieces[pi].at != PieceWhere::Free { continue; }
+            if self.pieces[pi].at != PieceWhere::Free || self.pieces[pi].leaving.is_some() { continue; }
             let pb = self.pieces[pi].body;
             let kind = &self.kinds[self.pieces[pi].kind];
             let (mu_s, mu_k) = match kind.surface.as_str() { "playground-rubber" => (0.9, 0.7), "foam" => (0.8, 0.65), _ => (0.5, 0.4) };
@@ -1321,6 +1326,7 @@ impl World {
         // Put away pieces that are held, gone or parked: once, out of collision detection, so the
         // body falls asleep there and costs nothing (a feeder's store can hold dozens).
         for p in &mut self.pieces {
+            if p.leaving.is_some_and(|t| self.time >= t) { p.leaving = None; if p.collides { self.engine.set_stored(p.body, false); } }
             let away = matches!(p.at, PieceWhere::Held { .. } | PieceWhere::Scored | PieceWhere::Parked);
             if away {
                 let (pos, _) = self.engine.free_pose(p.jnt);
@@ -1360,6 +1366,11 @@ impl World {
         };
         let lin = add(lv, scale(hp.rotate([1.0, 0.0, 0.0]), speed));
         self.free_piece(pi, Pose::new(hp.pos, quat), lin);
+        // the wheel has already given it its speed: it doesn't rub on the hood on its way out
+        if matches!(h.release, Release::Launch { .. }) {
+            self.pieces[pi].leaving = Some(self.time + 0.2);
+            self.engine.pass_through(self.pieces[pi].body, BIT_ROBOT | crate::piece::BIT_PANEL);
+        }
         self.seat_if_close(pi);
         true
     }
@@ -1372,6 +1383,7 @@ impl World {
         p.collides = true;
         p.shown = at;
         p.loose_until = self.time + 0.5;
+        p.leaving = None;
         self.engine.set_stored(self.pieces[pi].body, false);
     }
 
@@ -1384,7 +1396,7 @@ impl World {
             // what its motor can reach, if that's less than it was asked for
             let most = d.motor.free_speed() * self.bus.voltage / 12.0;
             let asked = if matches!(d.control, Control::Velocity { .. }) { v.min(0.9 * most) } else { 0.85 * most * v / 12.0 };
-            s.omega.abs() >= 0.94 * asked
+            s.omega.abs() >= UP_TO_SPEED * asked
         })
     }
 

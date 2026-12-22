@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use bevy_egui::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
-use model::math::{add, axis_angle, scale};
+use model::math::{add, axis_angle};
 use model::{Id, JointKind, MechKind, Pose, Robot, ShapeKind, V3};
 
 use super::{AppState, Params, Preview, Selection, View, edit_template, mount_name, templates};
@@ -57,14 +57,7 @@ fn pose_map(r: &Robot, preview: Preview, preset: Option<&model::Preset>) -> Hash
             }
         };
         values.insert(j.id, value);
-        let local = match j.kind {
-            JointKind::Slide => Pose::at(scale(j.axis, value)),
-            JointKind::Hinge => Pose::at(j.anchor)
-                .mul(&Pose::new([0.0; 3], axis_angle(j.axis, value)))
-                .mul(&Pose::at(scale(j.anchor, -1.0))),
-            JointKind::Fixed => Pose::default(),
-        };
-        poses.insert(id, parent.mul(&local));
+        poses.insert(id, parent.mul(&j.moved(value)));
     }
     poses
 }

@@ -535,12 +535,15 @@ fn rebuild_tree(r: &mut Robot, id: Id, t: Template, bases: &HashMap<Id, Parts>) 
     {
         let drive = ours.drives.first().map(|d| d.id);
         for p in &mut presets {
-            let fraction = match p.name.as_str() { "Elevator up" => 1.0, "Elevator mid" => 0.5, _ => continue };
+            let fraction = match p.name.as_str() { "Elevator up" => 1.0, "Elevator mid" => 0.5, _ => f64::NAN };
             if let [target] = p.targets.as_mut_slice() && Some(target.drive) == drive
                 && (target.value - travel / (*stages).clamp(1, 4) as f64 * fraction).abs() < 1e-9
             {
                 target.value = new_travel / (*new_stages).clamp(1, 4) as f64 * fraction;
+                continue;
             }
+            // a target is how far the first stage moves: the same height with more stages is less
+            for target in p.targets.iter_mut().filter(|t| Some(t.drive) == drive) { target.value *= (*stages).clamp(1, 4) as f64 / (*new_stages).clamp(1, 4) as f64; }
         }
     }
     let bindings = r.controls.bindings.clone();
@@ -822,6 +825,8 @@ fn with_library<T>(f: impl FnOnce(&library::Library) -> T) -> T {
     f(BUILTIN.get_or_init(library::Library::builtin))
 }
 
+pub fn wheel_radius(wheel: &str) -> f64 { wheel_size(wheel).0 }
+
 fn wheel_size(wheel: &str) -> (f64, f64) {
     with_library(|l| l.wheel(wheel).map_or((0.0254, 0.0254), |w| (w.radius(), w.width())))
 }
@@ -970,7 +975,8 @@ fn build(r: &mut Robot, id: Id, t: Template, ids: &mut Ids) -> anyhow::Result<()
             let shapes = vec![ramp, side(width / 2.0 + 0.01), side(-width / 2.0 - 0.01)];
             let l = link(r, ids, "Intake", shapes, *mass, "#3fae6a");
             if *deploy {
-                let fold = if inside { INTAKE_FOLD_DEG } else { 100.0 } * DEG;
+                // a steeper ramp folds up further, to bring its front edge back over the frame
+                let fold = if inside { INTAKE_FOLD_DEG + (ramp_deg.clamp(10.0, 60.0) - 30.0).max(0.0) } else { 100.0 } * DEG;
                 let j = joint(r, ids, "Intake deploy", JointKind::Hinge, parent, l, pivot, [0.0, -1.0, 0.0], Some([0.0, fold]), if inside { fold } else { 0.0 });
                 let dd = drive(r, ids, "Intake deploy motor", motor, 1, *deploy_ratio, DriveTarget::Joint { joint: j, spool_radius: 0.0 }, Control::Ideal, 40.0);
                 new_presets.push(("Intake out".into(), dd, 0.0));
@@ -1026,7 +1032,9 @@ fn build(r: &mut Robot, id: Id, t: Template, ids: &mut Ids) -> anyhow::Result<()
             let d = drive(r, ids, "Claw rollers", motor, 1, *ratio, DriveTarget::Shaft { shaft: sh }, Control::Voltage, 40.0);
             new_bindings.extend(roller_bindings(kind, d));
             m.pickup = Some(Pickup { quat: math::QI, link: l, center: math::add(base, [depth + 0.05, 0.0, 0.0]), size: [0.15, *width, *gap + 0.04], acquire_time: 0.1, drive: Some(d), pieces: vec![] });
-            m.holders.push(Holder { name: "In the claw".into(), link: l, pose: Pose::at(math::add(base, [depth * 0.5, 0.0, 0.0])), release: Release::Place { eject: 1.0 } });
+            // clear of the back plate, for a piece bigger than the claw is deep
+            let sits = if *gap > *depth && *gap > 0.2 { (gap / 2.0 + 0.01).clamp(depth * 0.5, depth * 0.75) } else { depth * 0.5 };
+            m.holders.push(Holder { name: "In the claw".into(), link: l, pose: Pose::at(math::add(base, [sits, 0.0, 0.0])), release: Release::Place { eject: 1.0 } });
         }
         Params::Shooter { wheel, width, motor, motors, ratio, hood_deg, mass, efficiency, gap } => {
             m.color = "#c94f4f".into();
@@ -1313,8 +1321,11 @@ pub fn upright_reef_example() -> Project {
     p
 }
 
+/// Where positions go.
+pub const POSITION_BUTTONS: [Button; 10] = [Button::A, Button::B, Button::X, Button::Y, Button::Up, Button::Down, Button::Left, Button::Right, Button::LStick, Button::RStick];
+
 fn assign_new_preset_buttons(r: &mut Robot, start: usize) {
-    let order = [Button::A, Button::B, Button::X, Button::Y, Button::Up, Button::Down, Button::Left, Button::Right];
+    let order = POSITION_BUTTONS;
     for p in &r.controls.presets[start..] {
         if r.controls.bindings.iter().any(|b| matches!(b.action, Action::Preset { preset } if preset == p.id)) { continue; }
         if let Some(btn) = order.iter().find(|b| !r.controls.bindings.iter().any(|x| x.button == **b)) {

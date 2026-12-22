@@ -28,7 +28,12 @@ impl Engine {
     /// Stores a free body out of the way, or brings it back: stored, it touches nothing (its
     /// contact masks are zero, so the broadphase skips it) and floats (gravity compensated), so it
     /// lies still, MuJoCo puts it to sleep and it costs next to nothing however many there are.
-    pub fn set_stored(&mut self, b: usize, stored: bool) {
+    pub fn set_stored(&mut self, b: usize, stored: bool) { self.set_masks(b, stored, 0); }
+
+    /// Lets a body pass through what has these contact bits, for now (until `set_stored`).
+    pub fn pass_through(&mut self, b: usize, bits: u32) { self.set_masks(b, false, bits); }
+
+    fn set_masks(&mut self, b: usize, stored: bool, without: u32) {
         // SAFETY: contact masks and gravity compensation are model fields MuJoCo reads afresh each
         // step; nothing else holds a reference to the model while we change them.
         let m = unsafe { self.data.model_mut() };
@@ -37,6 +42,8 @@ impl Engine {
         if adr >= 0 {
             for g in adr as usize..(adr + n) as usize {
                 let (t, a) = if stored { (0, 0) } else { self.geom_masks[g] };
+                // (what it passes through may ask for it by its own type, so it has none meanwhile)
+                let (t, a) = if without == 0 { (t, a) } else { (0, a & !(without as i32)) };
                 m.geom_contype_mut()[g] = t;
                 m.geom_conaffinity_mut()[g] = a;
                 bt |= t;

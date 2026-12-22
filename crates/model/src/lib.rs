@@ -135,6 +135,23 @@ impl Robot {
             Some((joint, range.map_or(t.value, |[a,b]| t.value.clamp(a.min(b), a.max(b)))))
         }).collect()
     }
+    /// How each link has moved from its design pose, with its joints at `values`. Joints not named
+    /// there are where they start, and those that follow another go with it.
+    pub fn poses_at(&self, values: &std::collections::HashMap<Id, f64>) -> std::collections::HashMap<Id, Pose> {
+        let mut poses = std::collections::HashMap::new();
+        for id in self.link_order() {
+            let Some(j) = self.joint_of(id) else { poses.insert(id, Pose::default()); continue };
+            let parent = poses.get(&j.parent).copied().unwrap_or_default();
+            let v = values.get(&j.id).copied()
+                .or_else(|| j.follows.as_ref().and_then(|f| Some(values.get(&f.joint).copied().or_else(|| self.joint(f.joint).map(|x| x.initial))? * f.ratio)))
+                .unwrap_or(j.initial);
+            let v = j.range.map_or(v, |[a, b]| v.clamp(a.min(b), a.max(b)));
+            poses.insert(id, parent.mul(&j.moved(v)));
+        }
+        poses
+    }
+    /// Its joints as it starts a match.
+    pub fn start_values(&self) -> std::collections::HashMap<Id, f64> { self.starting_preset().map(|p| self.position_targets(p)).unwrap_or_default() }
     pub fn shaft(&self, id: Id) -> Option<&Shaft> { self.shafts.iter().find(|s| s.id == id) }
     pub fn roller(&self, id: Id) -> Option<&Roller> { self.rollers.iter().find(|r| r.id == id) }
     pub fn roller_mut(&mut self, id: Id) -> Option<&mut Roller> { self.rollers.iter_mut().find(|r| r.id == id) }
@@ -458,6 +475,17 @@ pub struct Joint {
     /// where this joint came from (a mate's name, "two poses", a template)
     #[serde(default)]
     pub source: String,
+}
+
+impl Joint {
+    /// How its child has moved from the design pose, with the joint at `v`.
+    pub fn moved(&self, v: f64) -> Pose {
+        match self.kind {
+            JointKind::Slide => Pose::at(math::scale(self.axis, v)),
+            JointKind::Hinge => Pose::at(self.anchor).mul(&Pose::new([0.0; 3], math::axis_angle(self.axis, v))).mul(&Pose::at(math::scale(self.anchor, -1.0))),
+            JointKind::Fixed => Pose::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

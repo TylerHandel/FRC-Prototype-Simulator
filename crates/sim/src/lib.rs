@@ -11,5 +11,6 @@ pub mod swerve;
 pub mod game;
 pub mod world;
 pub mod bench;
+pub mod suggest;
 
 pub use world::{Mode, Scene, Snapshot, World};
