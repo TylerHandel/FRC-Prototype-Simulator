@@ -110,6 +110,8 @@ fn open(ui: &mut Ui, st: &mut AppState, season: &Season, i: usize, busy: bool) {
     let mass = st.unit(Kind::Mass);
     let before = st.project().robot.inspection_mass();
     let mut chosen = None;
+    // the drawing shows a way on the robot: the first, or the one the pointer is on
+    st.assembly.ghost = st.jobs.ways.first().map(|w| (w.robot.clone(), w.parts.clone()));
     for (k, w) in st.jobs.ways.iter().enumerate() {
         let card = egui::Frame::group(ui.style()).inner_margin(8.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -129,7 +131,6 @@ fn open(ui: &mut Ui, st: &mut AppState, season: &Season, i: usize, busy: bool) {
             if !rest.is_empty() { ui.collapsing(RichText::new("Why these numbers").size(12.0), |ui| for x in rest { ui.label(RichText::new(x).size(12.0).color(MUTED)); }); }
             if ui.button("Add this").clicked() { chosen = Some(k); }
         }).response;
-        // while the pointer is on it, the drawing shows it on the robot
         if ui.rect_contains_pointer(card.rect) { st.assembly.ghost = Some((w.robot.clone(), w.parts.clone())); }
     }
     let Some(w) = chosen.map(|k| st.jobs.ways.swap_remove(k)) else { return };

@@ -1,6 +1,6 @@
 # Bringing in your CAD
 
-Three steps in the **Rig CAD** workspace: tell it where the CAD is, wait while it reads it, check
+Three steps in the **CAD** tab: tell it where the CAD is, wait while it reads it, check
 what it found. About five minutes for a whole robot.
 
 ## Before the first time: your Onshape API keys
@@ -27,7 +27,7 @@ bill of materials (so masses come from volumes) and the mates (so joints are mar
 
 1. Open your robot's top-level assembly in Onshape. Copy the address from the browser's address
    bar. It looks like `https://cad.onshape.com/documents/.../w/.../e/...`.
-2. In the app: **Rig CAD**, then **Onshape link**. Paste it.
+2. In the app: **CAD**, then **Onshape link**. Paste it.
 3. Press **Import**.
 
 ## 2. Wait
@@ -95,6 +95,6 @@ After **Use this**, click any part in the 3D view:
 
 ## When the CAD changes
 
-**Rig CAD**, **Re-import**. Everything you marked stays attached to its parts: the app finds each
+**CAD**, **Re-import**. Everything you marked stays attached to its parts: the app finds each
 part again by its name, or by its size and place if it was renamed. Anything it can't find is listed
 so nothing is lost silently.

@@ -164,7 +164,7 @@ numbers into a working mechanism. It should guarantee these:
 
 ### 4.5 Creating a robot
 
-**The problem.** The app had two builders, "Archetype builder" and "Build". They named the same
+**The problem, before December 2026.** The app had two builders, "Archetype builder" and "Build". They named the same
 mechanisms differently, and a robot started in one couldn't reach the other's tabs: an archetype
 could never go on the Bench, play a match or be analyzed. Students also met a list of mechanisms
 before they knew which one they needed.
@@ -190,8 +190,9 @@ at any layer and go down one whenever they want more say.
    works on kickoff day.
 2. **Mechanisms: "Which one?"** A catalogue grouped by purpose: Get, Move, Store, Score, Climb. Each
    mechanism arrives sized for the piece chosen at the top.
-3. **Parts: "My own."** Bare panels, tubes, rollers, pivots and slides. Anything can ride on
-   anything. **Draw a panel** lays one down with a drag, so a hopper is four drags.
+3. **Parts: "My own."** Bare panels, tubes, rollers and pivots. Anything can ride on anything.
+   **Draw panels** lays one down with a drag, so a hopper is a floor and four walls: five drags. A
+   bare slide isn't there yet; a Telescope does its work.
 
 **Going down a layer: Split into parts.** A hopper, claw, indexer or intake turns into the panels,
 rollers and pivot it's made of, in the same places and on the same buttons. From there each part is
@@ -217,7 +218,11 @@ changes the connection. In Concept a hand-off takes time that grows with distanc
 - splitting a mechanism into parts moves nothing and keeps its buttons;
 - every mechanism in the catalogue starts legal in both games, or says why not.
 
-**Person:** a student who has never seen the app builds a 2026 robot with an intake, a hopper and a
+*Today:* built, and each test above runs in CI. The ways each job offers are in
+`crates/sim/src/suggest.rs`. TOWER LEVELS 2 and 3 have no way yet: they need a climber that lets go
+and grips again. One example, the Upright CORAL scorer, starts outside the limits and says so.
+
+**Person (not done yet):** a student who has never seen the app builds a 2026 robot with an intake, a hopper and a
 shooter in five minutes, without help.
 
 ## 5. Mechanisms
@@ -237,8 +242,9 @@ Each mechanism behaves like the real one, and a closed-form number guards it.
 
 *Today:* the gates check a geared lift against an independent Python run, roller intakes, that
 results hold as the time step shrinks, slope friction (a block slips at atan μ), the drivetrain and
-battery, and scoring on the field. The holding-current and travel-time sums above aren't tests yet. Four-bars, winches and
-pneumatics aren't built yet (M2 leftovers).
+battery, and scoring on the field. The holding-current and travel-time sums above aren't tests yet. The
+catalogue also has four-bars, hoppers, indexers and a climber hook with its winch. Pneumatics aren't
+built yet.
 
 ## 6. Pieces and the field
 
@@ -498,8 +504,6 @@ the December 2026 review.
 
 | # | Area | Gap | Why it matters | Size |
 |---|---|---|---|---|
-| G1 | Starters | "Elevator, claw and ground intake" starts with its intake 17.1 in. and its claw 7.0 in. outside the ROBOT PERIMETER (R102 allows only bumpers) | The first robot a student opens reads "Over limit" | M |
-| G2 | Templates | The intake's "Pivots out" folds to 100° about a pivot over the bumper, and still sits 8.1 in. out | No intake template can start legally | M |
 | G4 | Templates | The elevator's rigging setting is ignored | Wrong speeds and motor load for continuous elevators | M |
 | G5 | Templates | Template wheel sizes come from the built-in library only | A custom wheel is drawn and simulated 2 in. across | S |
 | G6 | Templates | The shooter's hood sits 3 cm off | Wrong exit angle, and the drawing is off | S |
@@ -523,7 +527,7 @@ the December 2026 review.
 | G27 | Matches | Rules broken during a match (extension, height, piece count) show on the match card, not as they happen | The driver finds out too late to learn from it | S |
 | G28 | CAD | An import writes over the project's CAD before it's accepted, and import state carries across projects | Cancelling a re-import still leaves the new CAD under the old rig | M |
 | G29 | CAD | Copies of a repeated part matched by their loose names can all land on the first copy, and extra copies on the last | A copy (a wheel, a bearing) can sit in the wrong link and move with the wrong mechanism, while another is left out | M |
-| G30 | Undo | Build and Bench edits never close their undo step, so a morning of changes undoes as one. A drag in the archetype builder adds about 60 steps a second, pushing older history past the 300-step limit | Undo takes back too much, or too little | S |
+| G30 | Undo | Bench and CAD edits never close their undo step, so a morning of changes undoes as one. A drag in Build adds about 60 steps a second, pushing older history past the 300-step limit | Undo takes back too much, or too little | S |
 | G31 | Speed | Analyze copies the whole recording every frame while holding the simulation's lock | Analyze stutters and the simulation stalls | M |
 | G32 | Failures | A panic on the simulation thread freezes the view with no message | It looks like a hang | S |
 | G33 | Number fields | A number that doesn't parse snaps back with no message; Esc commits instead of cancelling | Typing feels broken | S |
@@ -538,7 +542,8 @@ Kickoff is early January 2027, so put what kickoff weekend needs first.
 **Before kickoff:**
 
 1. ~~G19: phases, scoring windows, robot tasks, piece limits and ranking points.~~ Done.
-2. G1 and G2: an intake template that pivots from inside the perimeter, and legal starters.
+2. ~~G1 and G2: an intake template that pivots from inside the perimeter, and legal starters.~~ Done,
+   with the one Build workspace of 4.5.
 3. ~~G22: the match card.~~ Done.
 4. ~~G3 and G8: realistic starter weights and the weigh-in weight.~~ Done.
 5. ~~G35: CI runs the app's tests.~~ Done.

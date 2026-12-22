@@ -5,9 +5,9 @@ should behave, what's missing, and the order to build it), then `PLAN.md` (the d
 decision, and a "Progress" section with what was measured), then the docs they point to.
 
 Last updated 2026-12-22. State: milestones **M0 to M6 are done** and released as **v0.1.3**. A
-December review fixed the bugs listed under "What's done" and wrote `docs/SPEC.md`. Those fixes
-are on the work branch and not released yet. Next up is the spec's "before kickoff" list (its
-section 16). Kickoff is early January 2027.
+December review fixed the bugs listed under "What's done" and wrote `docs/SPEC.md`. The spec's
+"before kickoff" list (its section 16) is done too, with a new Build workspace. All of that is on
+the work branch and not released yet. Kickoff is early January 2027.
 
 ## What it is
 
@@ -18,7 +18,10 @@ battery, and whether it tips. The owner's main interest is comparing compliant w
 - **Two levels of physics.** *Concept*: pickup zones grab pieces, with real motors and battery.
   *Full*: rollers really squeeze, grip and slip, pieces bump into the robot's real CAD shapes,
   ALGAE squashes like a ball. Each mechanism picks its own level.
-- **Five workspaces:** Build, Rig CAD, Bench, Field, Analyze (plus Home).
+- **Six tabs:** Home, Build (Design, Controls, Drive), CAD, Bench, Field, Analyze. The CAD tab is
+  `Workspace::Rig` in the code.
+- **Three ways to add to a robot in Build:** Jobs (what the game asks, with checked ways to do it),
+  Mechanisms (the catalogue) and Parts (bare panels, tubes, rollers, pivots). `docs/SPEC.md` 4.5.
 - **Games are data** (game packs). REEFSCAPE 2025 and REBUILT 2026 are built in; teams add the
   2027 game at kickoff by following `docs/KICKOFF.md`, with no code.
 
@@ -105,6 +108,17 @@ except publish.
     and can forget them; Cmd on a Mac no longer drives the robot; queued loads build once.
   - Trackpad zoom, "Frame robot", a wrong key hint, and the version check on Home.
 
+- **Before kickoff, and one way to build** (December 2026):
+  - Game packs say phases, scoring windows (the HUB's shifts) and robot tasks (LEAVE, climbs); a
+    match ends with a card of what scored.
+  - Weights as inspection counts them, held to each season's limits.
+  - `crates/sim/src/suggest.rs` reads a game's jobs, says whether a robot does each, and builds ways
+    to do it. `crates/sim/tests/jobs.rs` adds every way to a robot and checks the job is then done, that
+    it starts legal, and that its rollers take the piece in Full.
+  - Archetype and Build are one workspace (`crates/app/src/ui/build/`). Panels are drawn by dragging.
+  - The Bench holds folding intakes out. It used to leave them folded, so a piece could pass under one
+    and count as taken.
+
 ## What's not done, and known gaps
 
 - **M5 leftovers:** Spectre can't pick from the floor (its design), ALGAE on Spectre (mechanism not
@@ -112,23 +126,22 @@ except publish.
   wheels on real contact as a drivetrain option.
 - **M1 leftovers:** two-roller, backing-plate and belt Bench setups; FUEL throw compared with the
   2026 simulator; CORAL yaw against footage.
-- **M2 leftovers:** four-bar, winch, pneumatics, tank drive.
+- **M2 leftovers:** pneumatics, tank drive.
+- **Build:** a bare slide part, a climber that regrips (TOWER LEVELS 2 and 3), and a try-out with a
+  student who has never seen it.
 - **M3 leftovers:** laying a template over CAD; the 30-minute rigging test and 60 fps check need a
   person and a GPU.
 - **The full list is `docs/SPEC.md` section 15 (G1 to G37)**, with sizes and a build order. The
-  biggest: game packs can't say phases, scoring windows (REBUILT's HUB shifts), robot tasks (LEAVE,
-  BARGE, TOWER), piece limits or ranking points (G19); the elevator starter and the intake template
-  start outside the ROBOT PERIMETER (G1, G2); no match card, autopilot benchmark or variants (G22
-  to G24). Robots climb REBUILT's BUMPs, but the drivetrain works out wheel forces as if on flat
+  biggest: no autopilot benchmark or variants, so comparing designs still compares drivers (G23,
+  G24). Robots climb REBUILT's BUMPs, but the drivetrain works out wheel forces as if on flat
   carpet (G10).
 - The importer's motor and gear guesses are labelled "guessed: check it"; joint gearing is sized
   from the load, roller drives are not.
 
 ## Next: M7 and after (from PLAN.md)
 
-Start with `docs/SPEC.md` section 16. Before kickoff: game-pack phases, scoring windows and robot
-tasks (G19), a legal intake and starters (G1, G2), and the match card (G22). Then:
-
+Start with `docs/SPEC.md` section 16, "Weeks 1 to 3": the autopilot benchmark and variants (G23,
+G24). Then:
 
 - **M7, matches:** scripted alliance partners and opponents in Concept (cycle to the nearest
   piece, score, defend), six robots on the field, a HUD. The world holds one robot today

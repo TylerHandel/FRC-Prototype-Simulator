@@ -21,9 +21,9 @@ Any editor works; one that checks JSON (VS Code, Notepad++) helps.
 If something in the file is wrong, the Field panel says what and where ("game.json line 40,
 column 7: ..." or "zone 'Goal': every size must be more than 0"). Fix it, save, Reload.
 
-### Robot size checks in the archetype builder
+### Robot size checks in Build
 
-Choose the game beside **Test drive**. The builder uses the first listed field piece for practice.
+Choose the game at the top of **Build**. New mechanisms are sized for the first listed field piece.
 To add size checks, copy the appropriate dimensions from the new manual into an optional
 `robot_size` section of `game.json`. For example, the REBUILT pack uses these values in metres.
 
@@ -82,7 +82,7 @@ changed to "Red". (`"mirror_color"` gives the copy its own colour.)
 
 ### Add a field model from STEP
 
-Place a self-contained `field.glb` beside `game.json`. The archetype’s **Season field** and the **Field** workspace both load it. The GLB supplies the drawing. The `statics`, `zones` and `feeders` in the game pack still define contacts and scoring. Use **Reload game packs** after replacing either file.
+Place a self-contained `field.glb` beside `game.json`. Build's **Drive** step and the **Field** tab both load it. The GLB supplies the drawing. The `statics`, `zones` and `feeders` in the game pack still define contacts and scoring. Use **Reload game packs** after replacing either file.
 
 To convert a new competition STEP, run the field converter with the Python environment for `tools/cadread` (cadquery-ocp). For a centred, Z-up STEP with blue at positive X, use:
 
@@ -96,7 +96,7 @@ The bundled visuals come from FIRST’s full competition assemblies. REEFSCAPE u
 
 ### Add a scoring reference to the 2D drawing
 
-For a scoring reference in the archetype drawing, add an optional `design_reference` to `game.json`. Give it a `name` and a `side` and `top` view. Each view contains `contours` (closed paths) and optional `labels` with `text`, `at` and an optional leader endpoint `tip`. Use metre coordinates from the front bumper aligned with the structure, at carpet height. The axes are forward/up for Side and forward/left for Top. The REEFSCAPE pack includes a working example.
+For a scoring reference in Build's drawing, add an optional `design_reference` to `game.json`. Give it a `name` and a `side` and `top` view. Each view contains `contours` (closed paths) and optional `labels` with `text`, `at` and an optional leader endpoint `tip`. Use metre coordinates from the front bumper aligned with the structure, at carpet height. The axes are forward/up for Side and forward/left for Top. The REEFSCAPE pack includes a working example.
 
 ### Define the field contact shapes
 

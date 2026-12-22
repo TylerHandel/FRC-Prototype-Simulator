@@ -23,46 +23,61 @@ The preview uses an ad-hoc signature. If macOS blocks the first launch, follow [
 
 ## Your first ten minutes
 
-On **Home**, open **Elevator and claw example** under **Archetype builder**, or start with a **Blank swerve chassis**.
+On **Home**, type a name, pick the game and press **Start with a drivetrain**. Or open an example to look around one that already works.
 
-1. In **Layout**, click **Elevator** to add one. Drag **Roller claw** onto the blue **Elevator carriage** marker. A ghost shows where the claw will land. Dropping in open space places it on the chassis. Drag an existing part to change its position. Under **Placement**, enter a precise position or adjust **Rotation from mount**. For example, set a claw’s yaw to 90° to face the robot’s left side on a level, forward-facing mount. Parts on a tilted carriage follow its angle. Use **Side** for height and pitch and **Top** for left/right placement and yaw.
-2. In **Controls**, choose **Elevator mid** or **+ New position**. Drag the blue carriage handle to the scoring height, or enter the height beside the slider. To run a roller with that position, select the roller under **Mechanism actions** and choose the same gamepad button, marked **share with**. Pressing it selects the position and runs the roller. Releasing it leaves the position selected and returns the rollers to their idle setting. Under **Roller hold**, choose **Forward** or **Reverse** and set the current per motor. A setting of **0 A** turns holding off. The button's keyboard shortcut does the same. You can also share just the keyboard shortcut while keeping separate gamepad buttons.
-3. Open **Test drive**. Claws and intakes use roller contact. Choose the piece and its starting orientation, then **Place in front of robot** or **Feed into claw**. Feed presents a loose piece to the rollers at their current height. Hold the claw’s forward control while feeding. Its gap, depth and mounting angle determine whether the piece stays in.
+You're in **Build**, which has three steps across the top.
 
-For vertical CORAL, select the claw in **Layout** and click **Set up for upright CORAL**. This rolls the claw 90°, sets a 3.75 in depth and a 4.25 in roller gap, and opens the side plates so a branch can pass through the pipe. Choose **Upright** in Test drive. A seated CORAL counts after it rests on the reef. Placing the next piece clears the branch for another attempt.
+### 1. Design
 
-The **Upright CORAL scorer** on Home has a complete L4 setup with an 8 A forward roller hold. In Test drive, hold the intake and click **Feed into claw**, then release the intake. Select **Clear L4**, hold a bumper to align, and select **Seat L4**. Once the elevator lowers the pipe over the branch, release the bumper, reverse the rollers, and back away.
+Your robot is on the left, with three ways to add to it. Use whichever you like, and mix them.
 
-On the REEFSCAPE field, hold **LB** or **RB** (keyboard **[** or **]**) for the screen-left or screen-right branch on the closest face. Release to drive manually. In **Controls**, choose each saved position and enter its **Bumper clearance**. The most recently activated position sets the gap, including while you hold alignment. Before selecting a position the default is 5 cm. The operator list shows the effective gamepad buttons. An existing bumper-bound mechanism moves to a spare pad button for reef driving and keeps its keyboard shortcut.
+- **Jobs** is the easiest. It lists what the game asks of a robot, like "Score CORAL on L4" or "Pick FUEL up off the carpet". A green tick means yours can do it. Click one to see ways to do it. The drawing shows each on your robot in blue as you point at it. **Add this** adds it, sized for that piece and that goal, with its positions and buttons set. **Why these numbers** gives the reasons.
+- **Mechanisms** is the catalogue: intakes, claws, elevators, arms, four-bars, wrists, telescopes, turrets, hoppers, indexers, shooters and climbers. Click one to add it, or drag it onto the drawing.
+- **Parts** is for your own ideas: panels, tubes, rollers and pivots. Press **Draw panels** and drag a line for each one. From **Side** a line is a floor or a ramp. From **Top** it's a wall that stands up. Ends snap to other panels, the frame and the bumpers. Hold Alt to draw freely, and press Esc to stop.
 
-In **Layout**, select **Swerve chassis** to edit its mass in lb or kg. The total below includes the mechanisms. In REEFSCAPE, **Reef outline** shows the scoring face and L1–L4 in **Side**, or the hexagonal footprint and twelve branches in **Top**. Set **Bumper gap** to the distance where your driver expects to stop. The same outline is available in **Controls** while teaching a scoring position.
+Click anything to change it on the right. The few numbers that matter most come first, and the rest are under **All settings**. In the drawing, drag a part to move it and drag the gold dot to resize it.
 
-To check a design for a season, choose its game next to **Test drive**. In **Layout**, open **Starting limits** above the drawing to see the measurements and dashed limits. Switch to **Deployed preview** to check operating reach. In **Controls**, select a saved position and check **Use as starting position** to use that pose in Layout and each time Test drive starts or resets. Other saved positions preview only the joints they command, using the starting pose for the rest.
+- **Find the best on the Bench** tries soft wheels and squeezes on your intake or claw in full physics, and offers the ones that took every piece.
+- **Hands pieces to** sets where a piece goes next, like intake to hopper to shooter.
+- **Split into parts** turns a hopper, claw, indexer or intake into the panels, rollers and pivot it's made of, so you can change each one.
 
-**Test drive** opens on the selected season’s field with one practice piece. The camera follows the robot’s position and keeps the view facing downfield from the blue driver station. W or left stick forward drives up the screen, even while the robot turns. Choose **Show whole field** for the same orientation from above or **Open carpet** to practice without obstacles. Both built-in fields use FIRST’s competition STEP assemblies for the visual model and simpler surfaces for contact. The REBUILT BUMPs have driveable slopes. [Official field assets](https://www.firstinspires.org/resources/library/frc/archived-games)
+Above the drawing, **Size**, **Weight** and what's missing turn red or yellow when something's wrong. Click one for details. **Show** draws the robot in its starting position or at any saved one. **3D** runs it live.
 
-### CAD and simulation
+### 2. Controls
 
-1. **Home**: open **Simulation starters** under **CAD and simulation**. "Elevator, claw and ground intake" is a REEFSCAPE robot ready to drive.
-2. **Build**: drive it with W A S D and the arrow keys (or a gamepad). Click a mechanism in the
-   list or in the 3D view to change its numbers on the right: the robot changes while it runs.
-   Click one of its motors to try it by hand: hold **forward** or **back**, or slide **Go to**.
-3. **Bench**: the intake on a stand with CORAL driven onto it. Pick wheels to compare under
-   "Compare wheels" and press **Run the comparison**: each wheel's current, squeeze and speed,
-   side by side.
-4. **Field**: press **Start a match**. Drive to a CORAL STATION to get a CORAL, take it to the
-   REEF, let go near a branch to score. The cycle log shows your cycle times.
-5. **Analyze**: plots of the run, the power budget, and a CSV export.
+Each saved position has a button. Drag a blue handle to teach a position, or type its height or angle. **+ New position** makes another. To run rollers with a position, select the roller under **Mechanism actions** and pick the same gamepad button, marked **share with**. Check **Use as starting position** on the one the robot starts matches in.
+
+### 3. Drive
+
+Drive with W A S D and the arrow keys, or a gamepad. The panel on the right lists your buttons. **Place in front of robot** puts a piece down to pick up. On the REEFSCAPE field, hold **LB** or **RB** (keyboard **[** or **]**) to line up with a branch, at the **Bumper clearance** you set for that position in Controls.
+
+### The other tabs
+
+- **CAD**: bring your robot in from Onshape or a STEP file.
+- **Bench**: the intake on a stand with a piece driven onto it. Pick wheels to compare under
+  "Compare wheels" and press **Run the comparison**: each wheel's current, squeeze and speed,
+  side by side.
+- **Field**: press **Start a match**. The cycle log shows your cycle times, and a match card at the
+  buzzer shows your points.
+- **Analyze**: plots of the run, the power budget, and a CSV export.
 
 The **Field** has REEFSCAPE (2025) and REBUILT (2026). At kickoff, add the new game yourself, with
-no programming: [docs/KICKOFF.md](docs/KICKOFF.md) takes you through it step by step.
+no programming: [docs/KICKOFF.md](docs/KICKOFF.md) takes you through it step by step. Its jobs show
+up in Build by themselves.
+
+For a CORAL held upright, select a claw and press **Set up for upright CORAL**. The **Upright CORAL
+scorer** example has a complete L4 setup: in Drive, hold the intake and press **Feed into claw**, let
+go, choose **Clear L4**, line up, choose **Seat L4**, then reverse the rollers and back away.
+
+Both built-in fields use FIRST's competition STEP assemblies for the visual model and simpler
+surfaces for contact. [Official field assets](https://www.firstinspires.org/resources/library/frc/archived-games)
 
 Every number field takes units and sums: `1.75in`, `30mm`, `2ft + 3in`, `30/11`.
 Ctrl+Z undoes anything. Ctrl+K finds any action by name. Projects save themselves.
 
 ## Bring in your CAD
 
-Rig CAD, then paste your Onshape assembly's link. Full directions, including getting your API
+Open the **CAD** tab, then paste your Onshape assembly's link. Full directions, including getting your API
 keys: [docs/IMPORTING.md](docs/IMPORTING.md).
 
 ## Two levels of physics

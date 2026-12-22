@@ -33,7 +33,9 @@ the way `rebuilt-sim-native/PLAN.md` does.
 
 December 2026: a review fixed the bugs listed in `HANDOFF.md` and wrote `docs/SPEC.md`, the
 behaviour spec. Its gap list (G1 to G37) and build order supersede the "Left to do" column below
-where they overlap.
+where they overlap. The spec's "before kickoff" list is done: phases, scoring windows and robot tasks
+(G19), a legal folding intake and starters (G1, G2), the match card (G22), weights (G3, G8) and the
+app's tests in CI (G35). The archetype builder and Build are now one workspace (spec 4.5).
 
 Built in one pass through M0 to M4. Every gate that can run without a person runs in CI on Linux
 and on Windows. What each milestone has, and what is left:
@@ -42,7 +44,7 @@ and on Windows. What each milestone has, and what is left:
 |---|---|---|
 | M0 | Done | The owner installs a release and sees it update itself (needs a push to `main`) |
 | M1 | Done, one Bench scene | Two-roller, backing-plate and belt scenes; two gate checks (below) |
-| M2 | Done | Four-bar, winch, pneumatics, tank drive; the 10-minute palette test (needs a person) |
+| M2 | Done | Pneumatics, tank drive; the 10-minute palette test (needs a person) |
 | M3 | Done | Laying a template over CAD; the 30-minute rigging test and 60 fps check (need a person and a GPU) |
 | M4 | Done, simplified field | The field made with the M3 tools instead of a script; energy per cycle in the log |
 | M5 | Done, gate met for CORAL | ALGAE on Spectre, wheels on real contact, six robots at once (with M7), the footage comparison (needs a person) |
