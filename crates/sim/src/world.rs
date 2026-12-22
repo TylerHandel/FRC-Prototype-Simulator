@@ -8,7 +8,7 @@ use crate::contact::{self, Bristles, RollerState, RollerSurface, SliceContact};
 use crate::control;
 use crate::electrical::Bus;
 use crate::engine::{Engine, Obj};
-use crate::game::{GamePack, Match, StaticShape};
+use crate::game::{Card, Doing, Event, GamePack, Match, StaticShape, plain};
 use crate::motor::Motor;
 use crate::piece::PieceKind;
 use crate::swerve;
@@ -49,13 +49,16 @@ pub struct Scene {
     pub game_pieces: bool,
     /// the field (Field): from the app or a folder of the user's
     pub game: Option<GamePack>,
+    /// how fast the carpet runs under a robot held still, m/s (Bench): the same as the robot
+    /// driving over it
+    pub carpet_speed: f64,
 }
 
 impl Scene {
-    pub fn bench() -> Self { Scene { mode: Mode::Bench, start: [0.0; 3], wheel_override: None, pieces: vec![], game_pieces: false, game: None } }
-    pub fn carpet() -> Self { Scene { mode: Mode::Carpet, start: [0.0; 3], wheel_override: None, pieces: vec![], game_pieces: false, game: None } }
+    pub fn bench() -> Self { Scene { mode: Mode::Bench, start: [0.0; 3], wheel_override: None, pieces: vec![], game_pieces: false, game: None, carpet_speed: 0.0 } }
+    pub fn carpet() -> Self { Scene { mode: Mode::Carpet, start: [0.0; 3], wheel_override: None, pieces: vec![], game_pieces: false, game: None, carpet_speed: 0.0 } }
     pub fn field(game: &GamePack) -> Self {
-        Scene { mode: Mode::Field, start: [game.start.pos[0], game.start.pos[1], game.start.yaw_deg.to_radians()], wheel_override: None, pieces: vec![], game_pieces: true, game: Some(game.clone()) }
+        Scene { mode: Mode::Field, start: [game.start.pos[0], game.start.pos[1], game.start.yaw_deg.to_radians()], wheel_override: None, pieces: vec![], game_pieces: true, game: Some(game.clone()), carpet_speed: 0.0 }
     }
 }
 
@@ -90,6 +93,17 @@ struct LinkRt { id: Id, body: usize, origin: V3 }
 
 #[derive(Debug, Clone)]
 struct JointRt { id: Id, jnt: usize, kind: JointKind, range: Option<[f64; 2]>, followers: Vec<(usize, f64)>, spring: Option<Spring> }
+
+/// A climber's hook. Once it has hold of something its tip stays there: its motor then lifts the
+/// robot's whole weight, or stalls.
+#[derive(Debug, Clone)]
+struct ClimberRt {
+    link: usize,
+    /// its tip, in its link's frame
+    tip: V3,
+    /// where its tip took hold, and the robot's heading then
+    holding: Option<(V3, f64)>,
+}
 
 #[derive(Debug, Clone)]
 enum Target { Joint { joint: usize, act: usize }, Shaft { shaft: usize } }
@@ -234,6 +248,11 @@ pub struct Snapshot {
     pub score: f64,
     pub match_time: f64,
     pub phase: String,
+    pub phase_left: f64,
+    /// this alliance's goals that only count some of the time, and whether they do now
+    pub goals: Vec<(String, bool)>,
+    /// the game's tasks the robot is doing now (parked, off the ground)
+    pub tasks: Vec<String>,
     pub sensors: Vec<SensorSnap>,
     pub active_position: Option<Id>,
     pub reef_alignment: Option<AlignmentSnap>,
@@ -277,6 +296,11 @@ pub struct World {
     /// (geom, link) for the robot's solid shapes
     robot_geoms: Vec<(usize, usize)>,
     sensors: Vec<SensorRt>,
+    climbers: Vec<ClimberRt>,
+    /// the Bench's moving carpet
+    belt: Option<usize>,
+    /// the match, summed up once its last points are judged
+    pub card: Option<Card>,
     /// how long each free piece has sat still by a seat
     settle: HashMap<usize, (usize, f64)>,
 }
@@ -362,7 +386,12 @@ impl World {
         x.push_str("<worldbody>");
         let environment = scene.game.as_ref().or(game.as_ref());
         let carpet_mu = environment.map_or(1.0, |g| g.field.carpet_friction);
-        let _ = write!(x, "<geom name=\"carpet\" type=\"plane\" size=\"40 40 0.1\" friction=\"{carpet_mu} 0.005 0.0001\" contype=\"{BIT_CARPET}\" conaffinity=\"0\" rgba=\"0.2 0.2 0.22 1\"/>");
+        if scene.carpet_speed != 0.0 {
+            // a belt, heavy enough that nothing slows it (its speed is set every step)
+            let _ = write!(x, "<body name=\"belt\"><joint name=\"belt\" type=\"slide\" axis=\"1 0 0\"/><geom name=\"carpet\" type=\"box\" size=\"20 5 0.5\" pos=\"0 0 -0.5\" mass=\"500\" friction=\"{carpet_mu} 0.005 0.0001\" contype=\"{BIT_CARPET}\" conaffinity=\"0\"/></body>");
+        } else {
+            let _ = write!(x, "<geom name=\"carpet\" type=\"plane\" size=\"40 40 0.1\" friction=\"{carpet_mu} 0.005 0.0001\" contype=\"{BIT_CARPET}\" conaffinity=\"0\" rgba=\"0.2 0.2 0.22 1\"/>");
+        }
         if let Some(g) = environment {
             for (i, s) in g.statics.iter().enumerate() {
                 if s.ghost { continue; }
@@ -434,11 +463,13 @@ impl World {
                 // CAD hulls touch pieces and the field but not the carpet: the drivetrain stands
                 // the robot up, and a swerve module's tread in the CAD sits right on the floor
                 let hull = matches!(s.kind, ShapeKind::Hull { .. });
+                // a robot held still never pushes on the running carpet (it would hold it still too)
+                let floor = if scene.carpet_speed != 0.0 { 0 } else { BIT_CARPET };
                 let (ct, ca, fr) = match (s.role, l.collision) {
                     (ShapeRole::Ghost, _) | (_, Collision::None) => (0, 0, 0.5),
-                    (ShapeRole::Bumper, _) => (BIT_ROBOT, BIT_CARPET | BIT_PIECE | BIT_FIELD, 0.1),
+                    (ShapeRole::Bumper, _) => (BIT_ROBOT, floor | BIT_PIECE | BIT_FIELD, 0.1),
                     _ if hull => (BIT_ROBOT, BIT_PIECE | BIT_FIELD, 0.5),
-                    _ => (BIT_ROBOT, BIT_CARPET | BIT_PIECE | BIT_FIELD, 0.5),
+                    _ => (BIT_ROBOT, floor | BIT_PIECE | BIT_FIELD, 0.5),
                 };
                 let color = s.color.clone().unwrap_or_else(|| l.color.clone());
                 let ct = if ct == BIT_ROBOT && matches!(&s.kind, ShapeKind::Box { size }
@@ -670,7 +701,12 @@ impl World {
                 }
             }
         }
+        let climbers = r.mechanisms.iter().filter(|m| matches!(m.kind, MechKind::Climber | MechKind::Hook) && m.template.is_some()).filter_map(|m| {
+            let link = links.iter().position(|l| Some(&l.id) == m.links.last())?;
+            Some(ClimberRt { link, tip: sub(templates::tip(r, m), links[link].origin), holding: None })
+        }).collect();
         engine.forward();
+        let belt = engine.id(Obj::Joint, "belt");
         let root_body = links[0].body;
         let feeders = game.as_ref().map_or(vec![], |g| g.feeders.iter().map(|f| FeederRt { last: -10.0, left: f.stock, piece: None }).collect());
         let n_zones = game.as_ref().map_or(0, |g| g.zones.len());
@@ -686,7 +722,7 @@ impl World {
             warnings, matched: Match { filled: vec![0; n_zones], ..Default::default() }, mjcf,
             roller_load: vec![0.; pieces.len()],
             links, joints, drives, shafts, rollers, mechs, kinds, pieces, feeders, drive, field_wheels, root_body, root_joint,
-            bristles: Bristles::new(), contacts: vec![], contact_bodies: vec![], robot_bodies, robot_geoms, sensors, settle: HashMap::new(),
+            bristles: Bristles::new(), contacts: vec![], contact_bodies: vec![], robot_bodies, robot_geoms, sensors, climbers, belt, card: None, settle: HashMap::new(),
         })
     }
 
@@ -790,6 +826,7 @@ impl World {
         self.bristles.clear();
         self.settle.clear();
         self.matched.filled.fill(0);
+        for c in &mut self.climbers { c.holding = None; }
         self.contacts.clear();
         self.contact_bodies.clear();
         for (i, p) in self.pieces.iter_mut().enumerate() {
@@ -861,6 +898,8 @@ impl World {
         self.cmd = old.cmd.clone();
         self.time = old.time;
         self.matched = old.matched.clone();
+        self.card = old.card.clone();
+        if self.climbers.len() == old.climbers.len() { for (c, o) in self.climbers.iter_mut().zip(&old.climbers) { c.holding = o.holding; } }
         if self.matched.filled.len() != self.game.as_ref().map_or(0, |g| g.zones.len()) { self.matched.filled = vec![0; self.game.as_ref().map_or(0, |g| g.zones.len())]; }
         self.bus = Bus { cfg: self.bus.cfg.clone(), ..old.bus.clone() };
         self.engine.forward();
@@ -922,9 +961,12 @@ impl World {
     pub fn step(&mut self) {
         let dt = self.dt;
         self.engine.begin_step();
+        if let Some(j) = self.belt { self.engine.set_qd(j, -self.scene.carpet_speed); }
         if !self.sensors.is_empty() { self.read_sensors(); }
         let bus_v = self.bus.voltage;
         let mut supply = 0.0;
+        // between AUTO and TELEOP, and once a match is over, every output is off (in brake)
+        let off = self.disabled();
 
         // ---- joint drives ----
         for i in 0..self.drives.len() {
@@ -934,7 +976,8 @@ impl World {
             for (fj, k) in &jr.followers { bias += self.engine.bias(*fj) * k; }
             let pl = control::Plant { kind: jr.kind, q: self.engine.q(jr.jnt), qd: self.engine.qd(jr.jnt), inertia: self.drives[i].inertia, bias, range: jr.range, bus: bus_v };
             let d = &mut self.drives[i];
-            let held = self.cmd.run.get(&d.id).copied();
+            let held = self.cmd.run.get(&d.id).copied().filter(|_| !off);
+            if off { d.state.started = false; d.state.integral = 0.0; }
             let positional = matches!(d.control, Control::Position { .. } | Control::Ideal);
             let volts = match held {
                 Some(v) => {
@@ -961,8 +1004,8 @@ impl World {
                     }
                 }
             };
-            let volts = if self.bus.brownout || self.bus.tripped { 0.0 } else { volts.clamp(-bus_v, bus_v) };
-            let coast = held.is_none() && !positional && !d.brake || self.bus.brownout || self.bus.tripped;
+            let volts = if off || self.bus.brownout || self.bus.tripped { 0.0 } else { volts.clamp(-bus_v, bus_v) };
+            let coast = held.is_none() && (off || !positional) && !d.brake || self.bus.brownout || self.bus.tripped;
             // coasting, the controller passes no current: the volts match the back-EMF
             d.out = if coast { crate::motor::MotorOut { volts: d.motor.back_emf(pl.qd), ..Default::default() } } else { d.motor.torque(pl.qd, volts, bus_v) };
             supply += d.out.supply;
@@ -1082,10 +1125,10 @@ impl World {
             let Target::Shaft { shaft } = self.drives[i].target else { continue };
             let d = &mut self.drives[i];
             let s = &mut self.shafts[shaft];
-            let command = self.cmd.run.get(&d.id).copied();
+            let command = self.cmd.run.get(&d.id).copied().filter(|_| !off);
             let value = command.unwrap_or(0.0);
             let hold = self.project.robot.controls.roller_hold_amps.get(&d.id).copied().unwrap_or(0.0);
-            let holding = command.is_none() && hold != 0.0 && !self.bus.brownout && !self.bus.tripped;
+            let holding = command.is_none() && !off && hold != 0.0 && !self.bus.brownout && !self.bus.tripped;
             let volts = if holding {
                 d.state.integral = 0.0;
                 d.motor.back_emf(s.omega) + hold * d.motor.c.r
@@ -1133,8 +1176,8 @@ impl World {
             let drv = self.drive.as_mut().unwrap();
             let mut down: Vec<bool> = drv.pts.iter().map(|p| pose.apply([p[0], p[1], 0.0])[2] < 0.012).collect();
             if !self.field_wheels.is_empty() && down.contains(&false) { self.engine.wheel_support(&self.field_wheels, &mut down); }
-            let mut c = self.cmd.drive;
-            if let Some(target) = self.reef_target {
+            let mut c = if off { [0.0; 3] } else { self.cmd.drive };
+            if let Some(target) = self.reef_target.filter(|_| !off) {
                 let [dx,dy,turn] = target.error(&self.project.robot,self.active_position,pos,yaw);
                 let dist = dx.hypot(dy).max(0.001);
                 let gain = 2.3_f64.min(1.5 / dist).min((1.8 / dist).sqrt());
@@ -1165,6 +1208,9 @@ impl World {
             }
         }
 
+        // ---- hooks on a CAGE or a RUNG ----
+        self.climb();
+
         // ---- the engine ----
         self.engine.step();
         self.time += dt;
@@ -1183,7 +1229,8 @@ impl World {
     /// and parked; held pieces are drawn at their holders and weigh on them.
     fn concept(&mut self) -> bool {
         let mut relocated = false;
-        let release: Vec<Id> = self.cmd.release.clone();
+        let off = self.disabled();
+        let release: Vec<Id> = if off { vec![] } else { self.cmd.release.clone() };
         for mi in 0..self.mechs.len() {
             if self.mechs[mi].full { continue; }
             let mid = self.mechs[mi].id;
@@ -1200,7 +1247,7 @@ impl World {
             while self.hand_on(mi) { relocated = true; }
             // pick up
             let Some((link, zpose, size, drive, filter, acquire)) = self.mechs[mi].pickup.clone() else { continue };
-            let running = drive.is_none_or(|d| self.cmd.run.get(&d).is_some_and(|v| *v > 0.0));
+            let running = drive.is_none_or(|d| !off && self.cmd.run.get(&d).is_some_and(|v| *v > 0.0));
             // as many at once as it has places for, those it's already drawing in first
             let mut room = if running { self.mechs[mi].holders.iter().filter(|h| h.piece.is_none()).count() } else { 0 };
             let zp = self.link_pose(link).mul(&zpose);
@@ -1245,7 +1292,7 @@ impl World {
                 self.pieces[pi].at = PieceWhere::Held { mech: mid };
                 relocated = true;
                 let name = &self.kinds[self.pieces[pi].kind].name;
-                if self.game.is_some() { self.matched.log.push(crate::game::Event { time: self.matched.time, what: format!("picked up {name}"), points: 0.0 }); }
+                if self.game.is_some() { self.matched.log.push(Event { time: self.matched.time, what: format!("picked up {name}"), points: 0.0, source: String::new() }); }
             }
             self.mechs[mi].dwell.retain(|k, _| seen.contains(k));
         }
@@ -1422,18 +1469,164 @@ impl World {
     fn score_zone(&mut self, zi: usize) {
         let Some(g) = &self.game else { return };
         let z = &g.zones[zi];
-        let auto = self.matched.running && self.matched.time < g.timing.auto;
+        let (m, t) = (&mut self.matched, &g.timing);
+        // what's on its way when AUTO ends still counts as AUTO's
+        let auto = m.running && m.time < t.auto + t.grace.min(t.pause);
+        m.filled[zi] += 1;
+        if m.running && !z.counts(t, m.time, m.out_first(&z.alliance, g.own())) {
+            if m.time < t.judged() {
+                m.record.wasted += 1;
+                m.log.push(Event { time: m.time, what: format!("{} isn't counting now: no points", z.name), points: 0.0, source: String::new() });
+            }
+            return;
+        }
         let pts = if auto { z.auto_points } else { z.teleop_points };
-        self.matched.filled[zi] += 1;
-        if self.matched.running && self.matched.time >= g.timing.auto + g.timing.teleop { return; }
-        self.matched.score += pts;
-        self.matched.log.push(crate::game::Event { time: self.matched.time, what: format!("scored {}", z.name), points: pts });
+        if auto { m.auto_piece_points += pts; }
+        m.score += pts;
+        m.log.push(Event { time: m.time, what: format!("scored {}", z.name), points: pts, source: z.plain_name() });
+    }
+
+    /// Between AUTO and TELEOP, and after a match, robots are off.
+    pub fn disabled(&self) -> bool {
+        let m = &self.matched;
+        self.game.as_ref().is_some_and(|g| m.running && (m.time >= g.timing.ends() || (g.timing.auto..g.timing.teleop_starts()).contains(&m.time)))
+    }
+
+    /// A climber coming down onto something it can hold takes hold of it, and lets go once the
+    /// robot is back on the carpet and it's going up again. While it holds, its tip stays put, so
+    /// its motor has the robot's weight on it. The robot is kept level and facing the same way, as
+    /// one leaning on the structure is.
+    fn climb(&mut self) {
+        let Some(g) = &self.game else { return };
+        let (dt, weight) = (self.dt, self.engine.subtree_mass(self.root_body) * G);
+        for i in 0..self.climbers.len() {
+            let c = self.climbers[i].clone();
+            let body = self.links[c.link].body;
+            let tip = self.link_pose(c.link).apply(c.tip);
+            let v = self.engine.velocity_at(body, tip).0;
+            let rising = v[2] - self.engine.velocity_at(self.root_body, tip).0[2];
+            let Some((at, yaw)) = c.holding else {
+                let near = g.tasks.iter().any(|t| matches!(&t.does, Doing::Climb { at, reach, grab, .. }
+                    if at.iter().any(|a| (0..2).all(|k| (tip[k] - a[k]).abs() <= reach[k])) && grab.iter().any(|h| (h[0]..=h[1]).contains(&tip[2]))));
+                if near && rising < -0.03 { self.climbers[i].holding = Some((tip, quat_to_euler(self.chassis_pose().quat)[2])); }
+                continue;
+            };
+            // a stiff bar: 2 cm of give under the robot's weight. It can only hold the hook up.
+            let k = weight / 0.02;
+            let damp = 0.4 * k * dt.max(0.001).sqrt() * 0.05f64.sqrt();
+            let up = k * (at[2] - tip[2]) - damp * v[2];
+            if up <= 0.0 {
+                if rising > 0.03 { self.climbers[i].holding = None; }
+                continue;
+            }
+            let share = (up / weight).min(1.0);
+            let side = |k2: usize| (k * (at[k2] - tip[k2]) - damp * v[k2]) * share;
+            self.engine.push(body, [side(0), side(1), up], tip);
+            let q = self.chassis_pose().quat;
+            let e = qmul(axis_angle([0.0, 0.0, 1.0], yaw), qconj(q));
+            let spin = self.engine.velocity_at(self.root_body, tip).1;
+            let inertia = weight / G * 0.1;
+            self.engine.torque(self.root_body, [0, 1, 2].map(|k| share * inertia * (625.0 * 2.0 * e[0].signum() * e[k + 1] - 50.0 * spin[k])));
+        }
+    }
+
+    /// Whether the robot is doing one of the game's tasks now.
+    fn doing(&self, d: &Doing) -> bool {
+        let pose = self.chassis_pose();
+        let over = |center: &[f64; 2], size: &[f64; 2]| {
+            let fr = &self.project.robot.frame;
+            let half = [fr.length / 2.0 + fr.bumper_thickness, fr.width / 2.0 + fr.bumper_thickness];
+            let yaw = quat_to_euler(pose.quat)[2];
+            let (d, u) = ([pose.pos[0] - center[0], pose.pos[1] - center[1]], [yaw.cos().abs(), yaw.sin().abs()]);
+            let (c, s) = (yaw.cos(), yaw.sin());
+            // two rectangles are apart if they are along any of their four directions
+            d[0].abs() < size[0] / 2.0 + half[0] * u[0] + half[1] * u[1] && d[1].abs() < size[1] / 2.0 + half[0] * u[1] + half[1] * u[0]
+                && (d[0] * c + d[1] * s).abs() < half[0] + size[0] / 2.0 * u[0] + size[1] / 2.0 * u[1]
+                && (d[1] * c - d[0] * s).abs() < half[1] + size[0] / 2.0 * u[1] + size[1] / 2.0 * u[0]
+        };
+        match d {
+            Doing::Leave { center, size } => !over(center, size),
+            Doing::Park { center, size } => over(center, size),
+            Doing::Climb { at, reach, grab, rise } => pose.pos[2] >= *rise && self.climbers.iter().any(|c| c.holding.is_some_and(|(p, _)| {
+                at.iter().any(|a| (0..2).all(|k| (p[k] - a[k]).abs() <= reach[k])) && grab.iter().any(|h| (h[0]..=h[1]).contains(&p[2]))
+            })),
+        }
+    }
+
+    /// The tasks the robot is doing now, by name (for the screen).
+    pub fn tasks_now(&self) -> Vec<String> {
+        let Some(g) = &self.game else { return vec![] };
+        g.tasks.iter().filter(|t| t.alliance == g.own() && self.doing(&t.does)).map(|t| plain(&t.name)).collect()
+    }
+
+    /// Counts the tasks done when AUTO ends, or when the match is judged: the best of each group.
+    fn judge(&mut self, auto: bool) {
+        let g = self.game.clone().unwrap();
+        let mut got: Vec<(String, String, f64)> = vec![];
+        for t in g.tasks.iter().filter(|t| t.alliance == g.own()) {
+            let pts = if auto { t.auto_points } else { t.points };
+            if pts <= 0.0 || !self.doing(&t.does) { continue; }
+            let name = plain(&t.name);
+            let group = if t.group.is_empty() { name.clone() } else { t.group.clone() };
+            match got.iter_mut().find(|x| x.0 == group) {
+                Some(x) => if pts > x.2 { (x.1, x.2) = (name, pts); },
+                None => got.push((group, name, pts)),
+            }
+        }
+        for (_, name, points) in got {
+            self.matched.score += points;
+            self.matched.log.push(Event { time: self.matched.time, what: name.clone(), points, source: name.clone() });
+            self.matched.tasks.push((name, points));
+        }
+    }
+
+    /// Notes what the match card shows besides the log: time wasted, the battery, rules broken.
+    fn keep_record(&mut self, g: &GamePack) {
+        let (dt, t) = (self.dt, self.matched.time);
+        let r = &mut self.matched.record;
+        r.energy += self.bus.voltage * self.bus.current * dt;
+        if r.lowest_voltage == 0.0 || self.bus.voltage < r.lowest_voltage { r.lowest_voltage = self.bus.voltage; }
+        if self.bus.brownout { r.brownout += dt; }
+        // the rest moves slowly enough to look at ten times a second
+        const EVERY: f64 = 0.1;
+        if (t / EVERY).floor() == ((t - dt) / EVERY).floor() || self.disabled() { return; }
+        let mut held: HashMap<&str, u32> = HashMap::new();
+        for p in self.pieces.iter().filter(|p| matches!(p.at, PieceWhere::Held { .. })) { *held.entry(&self.kinds[p.kind].id).or_default() += 1; }
+        let robot = self.chassis_pose();
+        let (v, _) = self.engine.velocity_at(self.root_body, robot.pos);
+        let waiting = v[0].hypot(v[1]) < 0.3 && g.feeders.iter().any(|f| (f.pos[0] - robot.pos[0]).hypot(f.pos[1] - robot.pos[1]) <= f.reach
+            && (!held.contains_key(f.piece.as_str()) || self.has_room(&f.piece)));
+        let mut broken: Vec<String> = g.limits.iter().filter(|l| held.get(l.piece.as_str()).is_some_and(|n| *n > l.held))
+            .map(|l| format!("held more than {} {}", l.held, self.kinds.iter().find(|k| k.id == l.piece).map_or(l.piece.as_str(), |k| k.name.as_str()))).collect();
+        if let Some(size) = &g.robot_size {
+            let inv = robot.inverse();
+            let poses = self.links.iter().enumerate().map(|(i, l)| (l.id, inv.mul(&self.link_pose(i)).mul(&Pose::at(neg(l.origin))))).collect();
+            let m = crate::size::Measurements::measure(&self.project.robot, &self.lib, &poses);
+            let l = crate::size::Limits::for_pose(size, false);
+            const SLOP: f64 = 0.003;
+            if m.reach.metres > l.extension + SLOP { broken.push("over the extension limit".into()); }
+            if l.height.is_some_and(|h| m.height() > h + SLOP) { broken.push("over the height limit".into()); }
+            if l.one_side && m.sides.iter().filter(|s| s.metres > SLOP).count() > 1 { broken.push("extended past more than one side at once".into()); }
+        }
+        let empty = held.is_empty();
+        let r = &mut self.matched.record;
+        if waiting { r.waiting += EVERY; }
+        if empty { r.empty += EVERY; }
+        for b in broken { r.breaks(b, EVERY, t); }
     }
 
     fn game_step(&mut self) {
         let dt = self.dt;
+        let before = self.matched.time;
         self.matched.time += dt;
         let g = self.game.clone().unwrap();
+        if self.matched.running {
+            let passed = |t: f64| before < t && self.matched.time >= t;
+            let (auto, end) = (passed(g.timing.auto), passed(g.timing.judged()));
+            if before < g.timing.ends() { self.keep_record(&g); }
+            if auto { self.judge(true); }
+            if end { self.judge(false); self.card = Some(Card::of(&self.matched, &g)); }
+        }
         // pieces at rest in a zone without a seat (the trough, the PROCESSOR, the NET) count once
         for pi in 0..self.pieces.len() {
             if self.pieces[pi].at != PieceWhere::Free || self.pieces[pi].counted_on_field { continue; }
@@ -1498,7 +1691,7 @@ impl World {
         if let Some(root) = self.root_joint.filter(|_| self.scene.game_pieces) {
             let (rp, _) = self.engine.free_pose(root);
             let (rv, _) = self.engine.velocity_at(self.root_body, rp);
-            let stopped = rv[0].hypot(rv[1]) < 0.3;
+            let stopped = rv[0].hypot(rv[1]) < 0.3 && !self.disabled();
             for (fi, fd) in g.feeders.iter().enumerate() {
                 if !stopped || self.feeders[fi].left == 0 || self.time - self.feeders[fi].last < fd.interval { continue; }
                 if self.pieces.iter().any(|p| matches!(p.at, PieceWhere::Held { .. }) && self.kinds[p.kind].id == fd.piece) && !self.has_room(&fd.piece) { continue; }
@@ -1535,7 +1728,14 @@ impl World {
     /// Starts a timed match from now.
     pub fn start_match(&mut self) {
         let n = self.matched.filled.len();
-        self.matched = Match { running: true, time: 0.0, score: 0.0, filled: vec![0; n], log: vec![] };
+        self.matched = Match { running: true, filled: vec![0; n], ..Default::default() };
+        self.card = None;
+    }
+
+    /// Back to practice with no clock, from where the robot is.
+    pub fn end_match(&mut self) {
+        self.matched.running = false;
+        self.card = None;
     }
 
     /// The robot's centre of mass and how far it is inside the wheels' footprint.
@@ -1626,10 +1826,20 @@ impl World {
         let (com, support, tip_margin) = self.tipping();
         let speed = self.root_joint.map_or(0.0, |j| { let (l, _) = self.engine.free_vel(j); (l[0] * l[0] + l[1] * l[1]).sqrt() });
         let phase = self.game.as_ref().map_or("Practice".to_string(), |g| self.matched.phase(&g.timing).to_string());
+        let phase_left = self.game.as_ref().filter(|_| self.matched.running).map_or(0.0, |g| g.timing.at(self.matched.time).1);
+        // goals that only count some of the time: are ours counting now
+        let goals = self.game.as_ref().filter(|_| self.matched.running).map_or(vec![], |g| {
+            let mut out: Vec<(String, bool)> = vec![];
+            for z in g.zones.iter().filter(|z| z.active.is_some() && z.alliance == g.own()) {
+                let on = z.active.as_ref().is_some_and(|_| z.counts(&crate::game::Timing { grace: 0.0, ..g.timing.clone() }, self.matched.time, self.matched.out_first(&z.alliance, g.own())));
+                if !out.iter().any(|o| o.0 == z.plain_name()) { out.push((z.plain_name(), on)); }
+            }
+            out
+        });
         Snapshot {
             time: self.time, links, pieces, rollers, drives, contacts, bus_voltage: self.bus.voltage, bus_current: self.bus.current,
             energy: self.bus.energy, brownout: self.bus.brownout, breaker_heat: self.bus.breaker_heat, com, support, tip_margin, speed,
-            score: self.matched.score, match_time: self.matched.time, phase,
+            score: self.matched.score, match_time: self.matched.time, phase, phase_left, goals, tasks: self.tasks_now(),
             active_position: self.active_position,
             reef_alignment: self.reef_target.map(|t| {
                 let pose = self.chassis_pose();

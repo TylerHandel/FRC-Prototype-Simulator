@@ -1,7 +1,7 @@
 {
   "id": "rebuilt-2026",
   "name": "REBUILT (2026)",
-  "about": "Field model from FIRST’s official REBUILT STEP assembly. Simplified collision surfaces include both slopes of each BUMP and the TRENCH clearance. In the match workspace the HUBs count FUEL regardless of activation. Climbing is unscored.",
+  "about": "Field model from FIRST’s official REBUILT STEP assembly. Simplified collision surfaces include both slopes of each BUMP and the TRENCH clearance. The HUBS take turns counting FUEL in the ALLIANCE SHIFTS, and a climber can reach TOWER LEVEL 1.",
   "practice_start": { "pos": [-6.6, -2.1], "yaw_deg": 0 },
   "robot_size": { "perimeter": 2.794, "start_height": 0.762, "start_extension": 0.0, "extension": 0.3048, "operating_height": 0.762, "one_side": true, "weight": 52.1631, "weight_with_bumpers": 61.235, "source": "https://firstfrc.blob.core.windows.net/frc2026/Manual/HTML/2026GameManual.htm" },
   "field": { "length": 16.541, "width": 8.069, "carpet_friction": 1.0 },
@@ -50,8 +50,21 @@
   "zones": [
     { "name": "Blue HUB", "alliance": "blue", "piece": "fuel-2026", "center": [-3.6452, 0, 1.60], "size": [1.2230, 1.0592, 0.35], "sides": 6,
       "auto_points": 1, "teleop_points": 1, "capacity": 100000,
+      "active": { "always": ["AUTO", "TRANSITION SHIFT", "END GAME"], "turns": ["SHIFT 1", "SHIFT 2", "SHIFT 3", "SHIFT 4"] },
       "exit": { "pos": [-2.848, 0, 0.84], "dir": [1, 0, 0], "speed": 1.2 }, "mirror": true }
   ],
-  "timing": { "auto": 20, "teleop": 140 },
+  "tasks": [
+    { "name": "TOWER LEVEL 1", "alliance": "blue", "group": "TOWER", "auto_points": 15, "points": 10, "mirror": true, "does": { "climb": { "at": [[-7.21, -0.2888]], "reach": [0.35, 0.75], "grab": [[0.66, 0.8], [1.117, 1.257], [1.574, 1.714]], "rise": 0.02 } } },
+    { "name": "TOWER LEVEL 2", "alliance": "blue", "group": "TOWER", "points": 20, "mirror": true, "does": { "climb": { "at": [[-7.21, -0.2888]], "reach": [0.35, 0.75], "grab": [[0.66, 0.8], [1.117, 1.257], [1.574, 1.714]], "rise": 0.645 } } },
+    { "name": "TOWER LEVEL 3", "alliance": "blue", "group": "TOWER", "points": 30, "mirror": true, "does": { "climb": { "at": [[-7.21, -0.2888]], "reach": [0.35, 0.75], "grab": [[0.66, 0.8], [1.117, 1.257], [1.574, 1.714]], "rise": 1.1 } } }
+  ],
+  "ranking": [
+    { "name": "ENERGIZED RP", "at_least": 100, "total": ["HUB"], "note": "The whole alliance's FUEL counts. 240 at District Championships, 360 at the FIRST Championship." },
+    { "name": "SUPERCHARGED RP", "at_least": 360, "total": ["HUB"], "note": "The whole alliance's FUEL counts. 500 at the FIRST Championship." },
+    { "name": "TRAVERSAL RP", "at_least": 50, "task_points": "TOWER", "note": "The whole alliance's TOWER points count." }
+  ],
+  "timing": { "auto": 20, "pause": 3, "teleop": 140, "grace": 3, "phases": [
+    { "name": "TRANSITION SHIFT", "seconds": 10 }, { "name": "SHIFT 1", "seconds": 25 }, { "name": "SHIFT 2", "seconds": 25 },
+    { "name": "SHIFT 3", "seconds": 25 }, { "name": "SHIFT 4", "seconds": 25 }, { "name": "END GAME", "seconds": 30 } ] },
   "start": { "pos": [-4.8, 2.0], "yaw_deg": 0 }
 }

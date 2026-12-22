@@ -145,6 +145,7 @@ fn m1_gate_converges_with_step_size() {
     let mut out = vec![];
     for dt in [0.001, 0.0005, 0.00025] {
         let mut scene = Scene::bench();
+        scene.carpet_speed = p.bench.speed;
         let probe = World::new(&p, &lib, scene.clone()).unwrap();
         let (rmin, rmax) = probe.roller_x_range().unwrap();
         drop(probe);
@@ -180,6 +181,7 @@ fn an_idler_roller_is_turned_by_the_piece() {
     p.robot.drives.retain(|d| d.target != model::DriveTarget::Shaft { shaft });
     p.bench.speed = 2.0;
     let mut scene = Scene::bench();
+    scene.carpet_speed = p.bench.speed;
     let probe = World::new(&p, &lib, scene.clone()).unwrap();
     let (_, rmax) = probe.roller_x_range().unwrap();
     drop(probe);
@@ -202,6 +204,7 @@ fn a_blow_up_is_reported_not_reset_away() {
     let lib = Library::builtin();
     let p = intake_project("am-compliant-4in-35a", 6.0);
     let mut scene = Scene::bench();
+    scene.carpet_speed = p.bench.speed;
     scene.pieces.push(sim::bench::spawn(&p, &lib, 0.5, &mut sim::bench::Rng::new(1)).unwrap());
     let mut w = World::new(&p, &lib, scene).unwrap();
     for _ in 0..10 { w.step(); }
@@ -1231,4 +1234,51 @@ fn an_outpost_fills_a_hopper() {
     let n = w.holders().iter().filter(|h| h.0 == hopper && h.2).count();
     println!("{n} FUEL in the hopper after 5 s at the OUTPOST");
     assert!(n >= 5);
+}
+
+/// A tube roller is one tread across the whole roller, however many "wheels" it's asked for.
+/// Treads that overlapped each pressed on the piece: five 12 in. tubes on a 24 in. roller squeezed
+/// ALGAE 15 times as hard as they should.
+#[test]
+fn treads_that_would_overlap_are_one_tread() {
+    let lib = Library::builtin();
+    let squeeze = |wheels: u32| {
+        let mut p = Project::new("tubes");
+        p.robot.drivetrain = None;
+        let mut t = Template::intake_default();
+        if let Params::Intake { wheel, height, width, wheels_per_roller, ratio, .. } = &mut t.params {
+            (*wheel, *height, *width, *wheels_per_roller, *ratio) = ("silicone-tube-2in-40a".into(), 16.75 * library::IN, 0.6, wheels, 1.5);
+        }
+        templates::add(&mut p.robot, t).unwrap();
+        for m in &mut p.robot.mechanisms { m.fidelity = Fidelity::Full; }
+        p.bench.piece = "algae-2025".into();
+        (p.robot.rollers.len(), sim::bench::trial(&p, &lib, None, 1).unwrap())
+    };
+    let ((n1, one), (n5, five)) = (squeeze(1), squeeze(5));
+    println!("one tread {:.0} N, five {:.0} N", one.peak_squeeze, five.peak_squeeze);
+    assert!(n1 == n5 && one.acquired && five.acquired);
+    assert_eq!(one.peak_squeeze, five.peak_squeeze);
+}
+
+/// The Bench's robot stands still and its carpet runs, as if the robot drove: a CORAL lying end on
+/// comes all the way in at that speed, flat. It used to be sent tumbling end over end from half
+/// inside the bumper, and then slid to a stop.
+#[test]
+fn a_pipe_coming_end_on_arrives_flat_and_at_speed() {
+    let lib = Library::builtin();
+    let mut p = intake_project("am-compliant-4in-35a", 6.0);
+    p.bench.yaw = 90.0;
+    p.bench.speed = 1.0;
+    let mut scene = Scene::bench();
+    scene.carpet_speed = p.bench.speed;
+    let front = World::new(&p, &lib, scene.clone()).unwrap().roller_x_range().unwrap().1;
+    let s = sim::bench::spawn(&p, &lib, front, &mut sim::bench::Rng::new(1)).unwrap();
+    let start = s.pos[0];
+    assert!((start - (front + p.bench.distance + 11.875 * library::IN / 2.0)).abs() < 1e-3, "clear of the rollers: {:?}", s.pos);
+    scene.pieces.push(s);
+    let mut w = World::new(&p, &lib, scene).unwrap();
+    while w.time < 0.3 { w.step(); }
+    let coral = &w.snapshot().pieces[0].pose;
+    assert!((start - coral.pos[0] - 0.3).abs() < 0.01, "came {:.3} m in 0.3 s", start - coral.pos[0]);
+    assert!(coral.rotate([0.0, 0.0, 1.0])[2].abs() < 0.02, "lying flat");
 }

@@ -2,6 +2,7 @@
 //! project (FPS_SHOT_STARTER=<n>, the Home screen's order) in a temporary folder, goes to a
 //! workspace (FPS_SHOT_WS=archetype|build|rig|bench|field|analyze|home), waits FPS_SHOT_WAIT frames (240),
 //! saves a screenshot and exits. FPS_SHOT_BENCH=1 runs the Bench's wheel comparison first;
+//! FPS_SHOT_MATCH=<s> plays a match from that second;
 //! FPS_SHOT_KEYS=KeyW,KeyF holds those keys down the whole time.
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
@@ -16,7 +17,7 @@ impl Plugin for ShotPlugin {
             app.insert_resource(Shot { path, frames: 0, taken: false })
                 .add_systems(Startup, open)
                 .add_systems(PreUpdate, hold_keys.after(bevy::input::InputSystems))
-                .add_systems(Update, (shoot, keep_at));
+                .add_systems(Update, (shoot, keep_at, play_match));
         }
     }
 }
@@ -83,6 +84,13 @@ fn shoot(mut commands: Commands, mut shot: ResMut<Shot>, mut exit: MessageWriter
         shot.taken = true;
     }
     if shot.taken && shot.frames >= wait + 30 { exit.write(AppExit::Success); }
+}
+
+/// FPS_SHOT_MATCH=<s>: a match is running, that far in.
+fn play_match(shot: Res<Shot>, mut st: ResMut<AppState>, sim: Res<crate::simrun::Sim>) {
+    let Some(at) = std::env::var("FPS_SHOT_MATCH").ok().and_then(|x| x.parse::<f64>().ok()) else { return };
+    if shot.frames == 5 { st.match_pending = true; }
+    if shot.frames == 30 { sim.send(crate::simrun::Msg::MatchTime(at)); }
 }
 
 /// FPS_SHOT_KEEP_AT=<frame>: keep the run (Analyze's "Keep this run") at that frame.

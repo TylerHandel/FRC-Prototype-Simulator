@@ -221,15 +221,61 @@ A zone is a box. A piece of the right kind in it scores:
 Points that change during a match (bonuses, a goal that's only sometimes active) and points for
 climbing aren't modelled yet: give each zone its usual points.
 
-## 9. Timing and the start
+## 9. Timing, tasks and limits
 
 ```json
-"timing": { "auto": 20, "teleop": 140 },
+"timing": { "auto": 20, "pause": 3, "teleop": 140, "grace": 3, "phases": [
+  { "name": "TRANSITION SHIFT", "seconds": 10 }, { "name": "SHIFT 1", "seconds": 25 },
+  { "name": "SHIFT 2", "seconds": 25 }, { "name": "END GAME", "seconds": 80 } ] },
 "start": { "pos": [-4.2, 0], "yaw_deg": 0 }
 ```
 
-`timing` is seconds of autonomous and of teleop. `start` is where your robot starts (x, y) and
-which way it faces (0 is toward the red wall).
+`timing` is in seconds. `pause` is the gap between AUTO and TELEOP, when robots are off. `grace` is
+how long pieces still count after AUTO and after TELEOP; the endgame is judged then too. `phases`
+are the parts of TELEOP, and must add up to it. Leave them out if TELEOP is all one.
+
+`start` is where your robot starts (x, y) and which way it faces (0 is toward the red wall).
+
+**A goal that only counts some of the time.** Put this in its zone. It counts in every `always`
+phase, and in every other one of its `turns`. The alliance that scored more in AUTO sits the first
+turn out. That's how REBUILT's HUBS work.
+
+```json
+"active": { "always": ["AUTO", "TRANSITION SHIFT", "END GAME"], "turns": ["SHIFT 1", "SHIFT 2"] }
+```
+
+**What the robot itself does for points.** `auto_points` are for having done it when AUTO ends, and
+`points` when the match does. In a `group`, only the best one counts.
+
+```json
+"tasks": [
+  { "name": "LEAVE", "alliance": "blue", "auto_points": 3, "mirror": true,
+    "does": { "leave": { "center": [-6.0, 0], "size": [0.05, 8.069] } } },
+  { "name": "PARK", "alliance": "blue", "group": "ENDGAME", "points": 2, "mirror": true,
+    "does": { "park": { "center": [0, 3.0], "size": [1.2, 2.0] } } },
+  { "name": "Climb", "alliance": "blue", "group": "ENDGAME", "points": 10, "mirror": true,
+    "does": { "climb": { "at": [[-7.2, -0.3]], "reach": [0.35, 0.75], "grab": [[0.66, 0.8]], "rise": 0.02 } } }
+]
+```
+
+- `leave`: the bumpers are clear of an area, such as the starting line.
+- `park`: the bumpers are at least partly in an area.
+- `climb`: a climber's hook comes down onto something at one of the `at` places (within `reach` of
+  it, along x and y) with its tip at one of the `grab` heights (low and high). Its motor then has
+  to lift the robot by `rise`.
+
+**Limits and ranking points.** `held` is the most of a piece a robot may hold. A ranking point needs
+`at_least` that many scored in `each` kind of goal, or in all the goals in `total`, or that many
+points from a group of tasks (`task_points`). Goals go by the start of their names.
+
+```json
+"limits": [ { "piece": "widget-2027", "held": 1 } ],
+"ranking": [ { "name": "GOAL RP", "at_least": 20, "total": ["goal"] },
+             { "name": "ENDGAME RP", "at_least": 16, "task_points": "ENDGAME" } ]
+```
+
+A key the app doesn't know is listed in the Field panel, so a spelling slip shows up. To leave
+yourself a note, start its key with `_`.
 
 ## 10. Check it
 
@@ -237,7 +283,9 @@ which way it faces (0 is toward the red wall).
 2. Drive round the field. Does the robot fit where the manual says it should? Do pieces sit on
    the carpet?
 3. Score a piece in each zone and watch the score and the cycle log.
-4. Put a Concept robot on it and time a few cycles.
+4. Start a match and let it run out. Does the clock go through every phase? Does the match card
+   count what it should?
+5. Put a Concept robot on it and time a few cycles.
 
 When it works, zip the folder to share it. Anyone with the simulator puts it in their game packs
 folder and presses Reload.

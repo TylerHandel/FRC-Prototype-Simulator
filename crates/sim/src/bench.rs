@@ -59,7 +59,7 @@ impl Rng {
     pub fn sym(&mut self) -> f64 { 2.0 * self.next() - 1.0 }
 }
 
-/// The piece's spawn for one throw.
+/// The piece's spawn for one throw, on a carpet running at the Bench's speed (`Scene::carpet_speed`).
 pub fn spawn(p: &Project, lib: &Library, front_x: f64, rng: &mut Rng) -> anyhow::Result<Spawn> {
     let b: &Bench = &p.bench;
     let lp = lib.piece(&b.piece).ok_or_else(|| anyhow::anyhow!("no piece {}", b.piece))?;
@@ -67,19 +67,24 @@ pub fn spawn(p: &Project, lib: &Library, front_x: f64, rng: &mut Rng) -> anyhow:
     let (h, lay) = k.resting();
     let yaw = (b.yaw + b.yaw_spread * rng.sym()).to_radians();
     let y = b.offset + b.offset_spread * rng.sym();
-    let reach = match k.shape { crate::piece::Shape::Sphere { r } => r, crate::piece::Shape::Tube { r, .. } | crate::piece::Shape::Cylinder { r, .. } => r, crate::piece::Shape::Box { half } => half[0] };
-    let pos = [front_x + b.distance + reach, y, h + 0.001];
     let quat = qmul(axis_angle([0.0, 0.0, 1.0], yaw), lay);
+    let long = qrot(quat, [0.0, 0.0, 1.0]);
+    // how far it sticks out toward the robot, turned as it is
+    let reach = match k.shape {
+        crate::piece::Shape::Sphere { r } => r,
+        crate::piece::Shape::Tube { r, half, .. } | crate::piece::Shape::Cylinder { r, half } => r * long[1].abs() + half * long[0].abs(),
+        crate::piece::Shape::Box { half } => half[0] * yaw.cos().abs() + half[1] * yaw.sin().abs(),
+    };
+    let pos = [front_x + b.distance + reach, y, h + 0.001];
     let lin = [-b.speed, 0.0, 0.0];
-    // rolling toward the robot (a ball or a pipe on its side rolls, it doesn't slide)
-    let ang_world = match k.shape { crate::piece::Shape::Box { .. } => [0.0; 3], _ => [0.0, -b.speed / reach, 0.0] };
-    let ang_body = qrot(qconj(quat), ang_world);
-    Ok(Spawn { piece: b.piece.clone(), pos, quat, lin, ang: ang_body })
+    // it lies still on the carpet, which brings it
+    Ok(Spawn { piece: b.piece.clone(), pos, quat, lin, ang: [0.0; 3] })
 }
 
 /// One throw at the robot, with `wheel` on every roller if given.
 pub fn trial(p: &Project, lib: &Library, wheel: Option<&str>, seed: u64) -> anyhow::Result<Trial> {
     let mut scene = Scene::bench();
+    scene.carpet_speed = p.bench.speed;
     scene.wheel_override = wheel.map(|w| w.to_string());
     // where the front of the robot is: its frontmost roller, or its bumper
     let probe = World::new(p, lib, scene.clone())?;

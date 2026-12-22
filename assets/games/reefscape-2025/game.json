@@ -6896,6 +6896,109 @@
    ],
    "color": "#ffffff",
    "ghost": true
+  },
+  {
+   "name": "Blue starting line",
+   "shape": {
+    "box": {
+     "size": [
+      0.0508,
+      8.0518,
+      0.002
+     ]
+    }
+   },
+   "pos": [
+    -1.2177,
+    0,
+    0.001
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#1c1c1c",
+   "ghost": true,
+   "mirror": true
+  },
+  {
+   "name": "Blue CAGE 1",
+   "shape": {
+    "box": {
+     "size": [
+      0.1873,
+      0.1873,
+      0.6096
+     ]
+    }
+   },
+   "pos": [
+    0,
+    1.0541,
+    0.3842
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#3b6fc4",
+   "ghost": true,
+   "mirror": true,
+   "mirror_color": "#c94f4f"
+  },
+  {
+   "name": "Blue CAGE 2",
+   "shape": {
+    "box": {
+     "size": [
+      0.1873,
+      0.1873,
+      0.6096
+     ]
+    }
+   },
+   "pos": [
+    0,
+    2.1431,
+    1.07
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#3b6fc4",
+   "ghost": true,
+   "mirror": true,
+   "mirror_color": "#c94f4f"
+  },
+  {
+   "name": "Blue CAGE 3",
+   "shape": {
+    "box": {
+     "size": [
+      0.1873,
+      0.1873,
+      0.6096
+     ]
+    }
+   },
+   "pos": [
+    0,
+    3.2353,
+    0.3842
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#3b6fc4",
+   "ghost": true,
+   "mirror": true,
+   "mirror_color": "#c94f4f"
   }
  ],
  "pieces": [
@@ -10204,9 +10307,151 @@
    "branch_offset": 0.16433799999999998
   }
  ],
+ "tasks": [
+  {
+   "name": "LEAVE",
+   "alliance": "blue",
+   "auto_points": 3,
+   "mirror": true,
+   "does": {
+    "leave": {
+     "center": [
+      -1.2177,
+      0
+     ],
+     "size": [
+      0.0508,
+      8.0518
+     ]
+    }
+   }
+  },
+  {
+   "name": "PARK",
+   "alliance": "blue",
+   "group": "BARGE",
+   "points": 2,
+   "mirror": true,
+   "does": {
+    "park": {
+     "center": [
+      0,
+      1.8605
+     ],
+     "size": [
+      1.1684,
+      3.7211
+     ]
+    }
+   }
+  },
+  {
+   "name": "Shallow CAGE",
+   "alliance": "blue",
+   "group": "BARGE",
+   "points": 6,
+   "mirror": true,
+   "does": {
+    "climb": {
+     "at": [
+      [
+       0,
+       1.0541
+      ],
+      [
+       0,
+       2.1431
+      ],
+      [
+       0,
+       3.2353
+      ]
+     ],
+     "reach": [
+      0.35,
+      0.35
+     ],
+     "grab": [
+      [
+       0.7852,
+       1.3748
+      ]
+     ],
+     "rise": 0.02
+    }
+   }
+  },
+  {
+   "name": "Deep CAGE",
+   "alliance": "blue",
+   "group": "BARGE",
+   "points": 12,
+   "mirror": true,
+   "does": {
+    "climb": {
+     "at": [
+      [
+       0,
+       1.0541
+      ],
+      [
+       0,
+       2.1431
+      ],
+      [
+       0,
+       3.2353
+      ]
+     ],
+     "reach": [
+      0.35,
+      0.35
+     ],
+     "grab": [
+      [
+       0.0994,
+       0.689
+      ]
+     ],
+     "rise": 0.02
+    }
+   }
+  }
+ ],
+ "limits": [
+  {
+   "piece": "coral-2025",
+   "held": 1
+  },
+  {
+   "piece": "algae-2025",
+   "held": 1
+  }
+ ],
+ "ranking": [
+  {
+   "name": "CORAL RP",
+   "at_least": 7,
+   "each": [
+    "L1",
+    "L2",
+    "L3",
+    "L4"
+   ],
+   "note": "With the Coopertition bonus, three levels are enough. More at championships."
+  },
+  {
+   "name": "BARGE RP",
+   "at_least": 16,
+   "task_points": "BARGE",
+   "note": "The whole alliance's BARGE points count."
+  }
+ ],
  "timing": {
   "auto": 15,
-  "teleop": 135
+  "pause": 3,
+  "teleop": 135,
+  "grace": 3
  },
  "start": {
   "pos": [

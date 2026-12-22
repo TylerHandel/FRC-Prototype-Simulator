@@ -46,6 +46,10 @@ pub enum Msg {
     Run(Id, Option<f64>),
     Target(Id, f64),
     StartMatch,
+    /// back to practice, from where the robot is
+    EndMatch,
+    /// jumps the match's clock (screenshots)
+    MatchTime(f64),
     Release(Id),
 }
 
@@ -65,6 +69,8 @@ pub struct Shared {
     pub generation: u64,
     pub bench_throws: u32,
     pub log: Vec<sim::game::Event>,
+    /// the last match, summed up at the buzzer
+    pub card: Option<sim::game::Card>,
     pub drive_names: Vec<(Id, String)>,
     pub dt: f64,
 }
@@ -91,7 +97,7 @@ impl Plugin for SimPlugin {
         let (tx, rx) = channel();
         let shared = Arc::new(Mutex::new(Shared {
             snap: None, history: VecDeque::new(), error: None, warnings: vec![], playing: true, speed: 1.0, realtime: 1.0,
-            kind: SceneKind::Carpet, field: None, generation: 0, bench_throws: 0, log: vec![], drive_names: vec![], dt: 0.002,
+            kind: SceneKind::Carpet, field: None, generation: 0, bench_throws: 0, log: vec![], card: None, drive_names: vec![], dt: 0.002,
         }));
         let s2 = shared.clone();
         std::thread::Builder::new().name("simulation".into()).spawn(move || run(rx, s2)).expect("simulation thread");
@@ -121,6 +127,7 @@ fn build(project: &Project, lib: &Library, setup: &SceneSetup, throw: u32) -> an
         }
         SceneSetup::Bench => {
             let mut scene = Scene::bench();
+            scene.carpet_speed = project.bench.speed;
             let probe = World::new(project, lib, scene.clone())?;
             let bumper = project.robot.frame.length / 2.0 + project.robot.frame.bumper_thickness;
             let front = probe.roller_x_range().map_or(bumper, |r| r.1).max(bumper);
@@ -253,7 +260,9 @@ fn run(rx: Receiver<Msg>, shared: Arc<Mutex<Shared>>) {
                 Msg::Button(b, down) => if let Some(w) = &mut world { w.button(b, down); },
                 Msg::Run(d, v) => if let Some(w) = &mut world { match v { Some(v) => { w.cmd.run.insert(d, v); } None => { w.cmd.run.remove(&d); } } },
                 Msg::Target(d, v) => if let Some(w) = &mut world { w.cmd.targets.insert(d, v); },
-                Msg::StartMatch => if let Some(w) = &mut world { w.start_match(); shared.lock().unwrap().log.clear(); },
+                Msg::StartMatch => if let Some(w) = &mut world { w.start_match(); let mut s = shared.lock().unwrap(); s.log.clear(); s.card = None; },
+                Msg::MatchTime(t) => if let Some(w) = &mut world { w.matched.time = t; },
+                Msg::EndMatch => if let Some(w) = &mut world { w.end_match(); shared.lock().unwrap().card = None; },
                 Msg::Release(m) => if let Some(w) = &mut world { w.cmd.release.push(m); },
             }
         }
@@ -292,6 +301,7 @@ fn run(rx: Receiver<Msg>, shared: Arc<Mutex<Shared>>) {
             s.playing = playing;
             s.speed = speed;
             s.log = w.matched.log.clone();
+            if s.card.is_some() != w.card.is_some() { s.card = w.card.clone(); }
             let el = rt_wall.elapsed().as_secs_f64();
             if el > 0.5 { s.realtime = rt_sim / el; rt_wall = Instant::now(); rt_sim = 0.0; }
         } else {

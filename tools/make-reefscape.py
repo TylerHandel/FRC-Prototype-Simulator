@@ -141,6 +141,34 @@ for yy in (-3.6, 0.0, 3.6):
 box("BARGE beam", [0, 0, 2.15], [0.15, 7.3, 0.1], color="#4a4f55")
 box("Centre line", [0, 0, 0.001], [0.05, W, 0.002], color="#ffffff", ghost=True)
 
+# What the robot does for points (manual 6.5.2 and Table 6-2). The ROBOT STARTING LINE is 7 ft. 4 in.
+# from the REEF; a BARGE ZONE is 3 ft. 10 in. by 12 ft. 2 1/2 in. round the alliance's half of the
+# BARGE. The CAGES hang under it on its centre line, 2 ft. tall, their bottoms 2 ft. 6 1/8 in.
+# (shallow) or 3 1/8 in. (deep) off the carpet, and 3 ft. 5 1/2 in., 7 ft. 3/8 in. and
+# 10 ft. 7 3/8 in. from mid field (5.4).
+LINE_X = -REEF_X + APO + 88 * IN
+CAGES = [41.5 * IN, 84.375 * IN, 127.375 * IN]
+r4 = lambda v: round(v, 4)
+def cage(name, bottom, points):
+    return dict(name=name, alliance="blue", group="BARGE", points=points, mirror=True, does=dict(climb=dict(
+        at=[[0, r4(y)] for y in CAGES], reach=[0.35, 0.35], grab=[[r4(bottom + 0.02), r4(bottom + 24 * IN)]], rise=0.02)))
+tasks = [
+    dict(name="LEAVE", alliance="blue", auto_points=3, mirror=True, does=dict(leave=dict(center=[r4(LINE_X), 0], size=[r4(2 * IN), r4(W)]))),
+    dict(name="PARK", alliance="blue", group="BARGE", points=2, mirror=True, does=dict(park=dict(center=[0, r4(146.5 * IN / 2)], size=[r4(46 * IN), r4(146.5 * IN)]))),
+    cage("Shallow CAGE", 30.125 * IN, 6),
+    cage("Deep CAGE", 3.125 * IN, 12),
+]
+box("Blue starting line", [LINE_X, 0, 0.001], [2 * IN, W, 0.002], color="#1c1c1c", ghost=True, mirror=True)
+for i, y in enumerate(CAGES):
+    # one alliance's CAGES hang deep, shallow and deep, so both can be tried
+    bottom = (3.125 if i != 1 else 30.125) * IN
+    box(f"Blue CAGE {i + 1}", [0, y, bottom + 12 * IN], [7.375 * IN, 7.375 * IN, 24 * IN], color="#3b6fc4", ghost=True, mirror=True, mirror_color="#c94f4f")
+# thresholds at regional and district events (Table 6-2)
+ranking = [
+    dict(name="CORAL RP", at_least=7, each=["L1", "L2", "L3", "L4"], note="With the Coopertition bonus, three levels are enough. More at championships."),
+    dict(name="BARGE RP", at_least=16, task_points="BARGE", note="The whole alliance's BARGE points count."),
+]
+
 # Section through a scoring branch in FIRST's FE-2025 STEP. Coordinates below are
 # millimetres from the outside of panel GE-25302 and the carpet. The trunk and
 # branch outlines follow GE-25301-02 and -01, simplified to about 2 mm.
@@ -185,7 +213,8 @@ game = dict(
     field=dict(length=round(L, 4), width=round(W, 4), carpet_friction=1.0),
     design_reference=dict(name="Reef outline", side=side, top=top),
     statics=statics, pieces=pieces, feeders=feeders, zones=zones, reef_faces=reef_faces,
-    timing=dict(auto=15, teleop=135), start=dict(pos=[round(-HX + 7.2, 4), -1.5], yaw_deg=0),
+    tasks=tasks, limits=[dict(piece="coral-2025", held=1), dict(piece="algae-2025", held=1)], ranking=ranking,
+    timing=dict(auto=15, pause=3, teleop=135, grace=3), start=dict(pos=[round(-HX + 7.2, 4), -1.5], yaw_deg=0),
     practice_start=dict(pos=[-7.0, round(half_spacing, 4)], yaw_deg=0))
 
 out = os.path.join(os.path.dirname(__file__), "..", "assets", "games", "reefscape-2025", "game.json")

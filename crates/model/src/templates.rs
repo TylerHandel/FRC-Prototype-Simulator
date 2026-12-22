@@ -792,6 +792,9 @@ fn shaft(r: &mut Robot, ids: &mut Ids, name: &str, on: Id, inertia: f64) -> Id {
 /// rollers across a width: one per wheel, evenly spaced, on one shaft
 #[allow(clippy::too_many_arguments)]
 fn rollers(r: &mut Robot, ids: &mut Ids, name: &str, sh: Id, center: V3, axis: V3, width: f64, wheel: &str, n: u32, wheel_width: f64) {
+    // wheels that would run into each other are one tread the whole way across: treads that
+    // overlap would each press on the piece
+    let (n, wheel_width) = if n as f64 * wheel_width > width { (1, width) } else { (n, wheel_width) };
     let n = n.max(1);
     let a = norm(axis);
     for i in 0..n {

@@ -352,6 +352,10 @@ fn view_overlay(ctx: &egui::Context, st: &mut AppState, sim: &Sim, rect: egui::R
             });
         }
     });
+    if st.ws == Workspace::Field {
+        field::hud(ctx, st, sim, rect);
+        field::match_card(ctx, st, sim);
+    }
     let warnings = sim.shared.lock().map(|s| s.warnings.clone()).unwrap_or_default();
     let err = sim.shared.lock().ok().and_then(|s| s.error.clone());
     if err.is_some() || !warnings.is_empty() {

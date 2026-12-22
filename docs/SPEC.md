@@ -63,9 +63,10 @@ A student new to the app should get through this in ten minutes with only the RE
    - cycles by kind, with their median and spread;
    - time spent waiting at a station, and time with nothing held;
    - energy used and the lowest voltage;
-   - any rule warnings, such as "over the extension limit for 3.2 s".
+   - any rule warnings, such as "over the extension limit for 3.2 s";
+   - how far one robot got toward each ranking point.
 
-   *Today:* not yet (G22).
+   *Today:* works.
 7. **Make a variant, change one thing, and compare.** Run the same benchmark on both and read the
    difference. *Today:* not yet. Analyze compares recorded runs, but there are no variants and no
    benchmark (G23, G24).
@@ -292,7 +293,7 @@ A pack today holds:
 - the timing and the start;
 - the robot's size limits.
 
-At kickoff it will also need these (G19):
+It also says these, which the two built-in games use (G19, done):
 
 | Rule | REEFSCAPE (2025) | REBUILT (2026) |
 |---|---|---|
@@ -307,23 +308,16 @@ Both games raise some ranking-point thresholds at championships. In 2026, ENERGI
 District Championships and 360 at the FIRST Championship, where SUPERCHARGED needs 500. A pack needs
 thresholds for each event level.
 
-A sketch of the data, to be settled when it's built:
+`docs/KICKOFF.md` step 9 shows how to write each of them, and the pack checker points out a key it
+doesn't know.
 
-```json
-"phases": [ { "name": "AUTO", "seconds": 20 }, { "name": "TRANSITION SHIFT", "seconds": 10 },
-            { "name": "SHIFT 1", "seconds": 25 }, { "name": "END GAME", "seconds": 30 } ],
-"zones": [ { "name": "Blue HUB",
-             "active": { "always": ["AUTO", "TRANSITION SHIFT", "END GAME"],
-                         "taking_turns": ["SHIFT 1", "SHIFT 2", "SHIFT 3", "SHIFT 4"],
-                         "first_out": "more AUTO FUEL" } } ],
-"tasks": [ { "name": "LEAVE", "at": "end of AUTO", "outside": "Blue starting line", "auto_points": 3 },
-           { "name": "Deep CAGE", "at": "end", "climb": "Blue deep CAGE", "points": 12 } ],
-"limits": [ { "piece": "coral-2025", "held": 1 }, { "piece": "algae-2025", "held": 1 } ],
-"ranking": [ { "name": "BARGE RP", "when": "task points >= 16", "rp": 1 } ]
-```
+**Climbing.** A climber's hook takes hold when it comes down onto something the task says it can
+hold. From then on its tip stays put, so its own motor has the robot's whole weight to lift: a weak
+winch stalls with the wheels on the carpet, and a robot whose outputs have gone off sinks as its
+motor's braking lets it. The robot is kept level, as one leaning on the structure would be. Not
+modelled: letting go of one RUNG to reach the next, so TOWER LEVELS 2 and 3 are out of reach.
 
-In Concept, a climb is a check and a time. A climber that can reach the bar and lift the robot
-climbs, taking as long as its motor needs. Full climbing comes later.
+**Tests:** `crates/sim/tests/matches.rs` runs each part of this against the manuals' numbers.
 
 ## 7. Playing
 
@@ -334,14 +328,16 @@ Drive, collect and score with no clock. Human players feed as they would in a ma
 ### 7.2 A match
 
 - **The pack's timing and start, and the manual's points by period.** *Today:* works.
-- **On screen:** time left, the phase, the score and what's held. *Today:* partly. Phases need G19.
-- **Rule warnings as they happen.** Each is logged with its time and shown on the match card:
+- **On screen:** time left, the phase and what's left of it, the score, whether your goal counts now,
+  and the tasks you're doing. Between AUTO and TELEOP, and after the match, the robot is off.
+  *Today:* works.
+- **Rule warnings.** Each is timed and shown on the match card:
   - over the extension limit (in REBUILT, also extending past more than one side at once);
   - over a height limit;
   - more pieces than allowed.
 
-  *Today:* not yet (G27). The size checks run only in the archetype drawing.
-- **The match card at the buzzer** (section 3, step 6). *Today:* not yet (G22).
+  *Today:* on the card. Showing them on screen as they happen is G27.
+- **The match card at the buzzer** (section 3, step 6). *Today:* works.
 
 ### 7.3 The autopilot benchmark
 
@@ -518,15 +514,13 @@ the December 2026 review.
 | G16 | Contact | The hysteresis in the roller and soft-piece contacts acts as a damper, which the time step only keeps stable up to a force: about 107 N on FUEL at 1 ms (72 N in Concept's 2 ms), 430 N on CORAL | Past that, the squeeze chatters by about 20 % and peak squeeze reads high | M |
 | G17 | Concept | A held piece adds its weight, but no inertia, and isn't in the drivetrain's mass or the centre of mass | The tip margin is optimistic with a piece held high | S |
 | G18 | Speed | REBUILT in Concept runs at 2.9×, slower than Full: MuJoCo solves about 200 contacts as the robot ploughs through FUEL | Six robots on REBUILT can't run in real time | M |
-| G19 | Game packs | Packs can't say phases, scoring windows, robot tasks (LEAVE, BARGE, TOWER), piece limits, ranking points or a scoring delay (6.4) | Match scores leave out whole parts of the game | L |
 | G20 | REEFSCAPE | The 12 REEF ALGAE aren't staged | ALGAE cycles off the REEF can't be practised | S |
 | G21 | Human players | Human players don't score (REEFSCAPE's NET; REBUILT's HUB, from the OUTPOST AREA), and pieces that leave the field leave play | Points and pieces are missing | M |
-| G22 | Matches | No match card at the buzzer | A match's lessons scroll away | M |
 | G23 | Matches | No autopilot benchmark | Comparing designs compares drivers | L |
 | G24 | Compare | No variants with run-to-run spread | Small differences look real | M |
 | G25 | Matches | One robot per world (M7) | No partners, opponents or traffic | L |
 | G26 | Driving | Every gamepad drives the same robot | No driver and operator split | S |
-| G27 | Matches | No rule warnings during a match (extension, height, piece count) | A design that only breaks the rules while moving passes | M |
+| G27 | Matches | Rules broken during a match (extension, height, piece count) show on the match card, not as they happen | The driver finds out too late to learn from it | S |
 | G28 | CAD | An import writes over the project's CAD before it's accepted, and import state carries across projects | Cancelling a re-import still leaves the new CAD under the old rig | M |
 | G29 | CAD | Copies of a repeated part matched by their loose names can all land on the first copy, and extra copies on the last | A copy (a wheel, a bearing) can sit in the wrong link and move with the wrong mechanism, while another is left out | M |
 | G30 | Undo | Build and Bench edits never close their undo step, so a morning of changes undoes as one. A drag in the archetype builder adds about 60 steps a second, pushing older history past the 300-step limit | Undo takes back too much, or too little | S |
@@ -543,9 +537,9 @@ Kickoff is early January 2027, so put what kickoff weekend needs first.
 
 **Before kickoff:**
 
-1. G19, as much as the 2027 game needs: phases, scoring windows and robot tasks.
+1. ~~G19: phases, scoring windows, robot tasks, piece limits and ranking points.~~ Done.
 2. G1 and G2: an intake template that pivots from inside the perimeter, and legal starters.
-3. G22: the match card.
+3. ~~G22: the match card.~~ Done.
 4. ~~G3 and G8: realistic starter weights and the weigh-in weight.~~ Done.
 5. ~~G35: CI runs the app's tests.~~ Done.
 

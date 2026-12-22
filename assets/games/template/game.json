@@ -21,6 +21,10 @@
   "zones": [
     { "name": "Blue goal", "alliance": "blue", "piece": "widget-new", "center": [-5.3, 0, 0.4], "size": [0.55, 1.15, 0.8], "auto_points": 4, "teleop_points": 2, "capacity": 100, "mirror": true }
   ],
-  "timing": { "auto": 15, "teleop": 135 },
+  "tasks": [
+    { "name": "LEAVE", "alliance": "blue", "auto_points": 3, "mirror": true, "does": { "leave": { "center": [-6.0, 0], "size": [0.05, 8.069] } } },
+    { "name": "PARK", "alliance": "blue", "points": 2, "mirror": true, "does": { "park": { "center": [0, 3.0], "size": [1.2, 2.0] } } }
+  ],
+  "timing": { "auto": 15, "pause": 3, "teleop": 135, "grace": 3, "phases": [ { "name": "TELEOP", "seconds": 115 }, { "name": "END GAME", "seconds": 20 } ] },
   "start": { "pos": [-6.5, 2.0], "yaw_deg": 0 }
 }

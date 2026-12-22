@@ -6,6 +6,7 @@ pub mod electrical;
 pub mod piece;
 pub mod contact;
 pub mod control;
+pub mod size;
 pub mod swerve;
 pub mod game;
 pub mod world;
