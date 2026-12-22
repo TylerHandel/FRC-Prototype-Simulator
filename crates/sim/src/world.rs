@@ -125,10 +125,29 @@ fn shaft_speed(s: &ShaftRt, motor: f64, kd: f64, dt: f64) -> f64 {
 struct RollerRt { id: Id, shaft: usize, ratio: f64, link: usize, center: V3, axis: V3, surface: RollerSurface, friction: Vec<(f64, f64)>, full: bool, wheel: String, radius: f64 }
 
 #[derive(Debug, Clone)]
-struct HolderRt { link: usize, pose: Pose, release: Release, piece: Option<usize> }
+struct HolderRt {
+    link: usize, pose: Pose, release: Release, piece: Option<usize>,
+    /// a piece still on its way here: where from (in the chassis's frame), how long ago, how long it takes
+    from: Option<(Pose, f64, f64)>,
+}
+
+impl HolderRt {
+    /// the piece that has got here
+    fn settled(&self) -> Option<usize> { self.piece.filter(|_| self.from.is_none()) }
+}
+
+/// Where a mechanism's pieces go next, and when.
+#[derive(Debug, Clone)]
+struct PassRt { to: usize, every: f64, drive: Option<Id> }
 
 #[derive(Debug, Clone)]
-struct MechRt { id: Id, full: bool, pickup: Option<(usize, Pose, V3, Option<Id>, Vec<String>, f64)>, holders: Vec<HolderRt>, dwell: HashMap<usize, f64> }
+struct MechRt { id: Id, full: bool, pickup: Option<(usize, Pose, V3, Option<Id>, Vec<String>, f64)>, holders: Vec<HolderRt>, dwell: HashMap<usize, f64>,
+    pass: Option<PassRt>,
+    /// until it can hand on the next one, s
+    wait: f64,
+    /// a store that moves its pieces up as the first ones leave
+    flows: bool,
+}
 
 #[derive(Debug, Clone)]
 enum SensorKind { Beam { link: usize, from: V3, to: V3 }, Limit { jnt: usize, at: f64, band: f64 } }
@@ -144,7 +163,16 @@ pub struct SensorSnap { pub name: String, pub on: bool, pub beam: Option<[V3; 2]
 pub enum PieceWhere { Free, Held { mech: Id }, Scored, Parked }
 
 #[derive(Debug, Clone)]
-struct PieceRt { kind: usize, jnt: usize, body: usize, at: PieceWhere, counted_on_field: bool, shown: Pose, park: V3, soft_geom: Option<usize>, collides: bool }
+struct PieceRt { kind: usize, jnt: usize, body: usize, at: PieceWhere, counted_on_field: bool, shown: Pose, park: V3, soft_geom: Option<usize>, collides: bool,
+    /// pickups leave it alone until then: it was just let go or shot
+    loose_until: f64 }
+
+/// Concept: how fast a piece travels from one mechanism to the next, m/s, and how long one takes to
+/// settle into its place.
+const HAND_SPEED: f64 = 2.0;
+const SETTLE_IN: f64 = 0.08;
+/// and how fast a running pickup draws a piece in while it takes hold, m/s
+const DRAW_SPEED: f64 = 1.0;
 
 #[derive(Debug, Clone)]
 struct FeederRt { last: f64, left: u32, piece: Option<usize> }
@@ -599,16 +627,17 @@ impl World {
             });
             let holders = m.holders.iter().map(|h| {
                 let o = origin_of(h.link);
-                HolderRt { link: li(h.link), pose: Pose::new(sub(h.pose.pos, o), h.pose.quat), release: h.release.clone(), piece: None }
+                HolderRt { link: li(h.link), pose: Pose::new(sub(h.pose.pos, o), h.pose.quat), release: h.release.clone(), piece: None, from: None }
             }).collect();
-            MechRt { id: m.id, full, pickup, holders, dwell: HashMap::new() }
+            let pass = m.pass.as_ref().and_then(|p| Some(PassRt { to: r.mechanisms.iter().position(|x| Some(x.id) == p.to && x.id != m.id)?, every: p.every.max(0.0), drive: p.drive }));
+            MechRt { id: m.id, full, pickup, holders, dwell: HashMap::new(), pass, wait: 0.0, flows: matches!(m.kind, MechKind::Hopper | MechKind::Indexer) }
         }).collect();
         let pieces: Vec<PieceRt> = spawns.iter().enumerate().map(|(i, s)| {
             let jnt = engine.id(Obj::Joint, &format!("p{i}")).unwrap();
             let body = engine.id(Obj::Body, &format!("p{i}")).unwrap();
             let parked = s.pos[2] < -10.0;
             let geom = if kinds[piece_kind_idx[i]].soft() { (0..engine.ngeom()).find(|g| engine.geom_body(*g) == body) } else { None };
-            PieceRt { kind: piece_kind_idx[i], jnt, body, at: if parked { PieceWhere::Parked } else { PieceWhere::Free }, counted_on_field: false, shown: Pose::new(s.pos, s.quat), park: park_spot(i, &kinds[piece_kind_idx[i]]), soft_geom: geom, collides: !parked }
+            PieceRt { kind: piece_kind_idx[i], jnt, body, at: if parked { PieceWhere::Parked } else { PieceWhere::Free }, counted_on_field: false, shown: Pose::new(s.pos, s.quat), park: park_spot(i, &kinds[piece_kind_idx[i]]), soft_geom: geom, collides: !parked, loose_until: 0.0 }
         }).collect();
         for (i, s) in spawns.iter().enumerate() {
             if pieces[i].at == PieceWhere::Parked {
@@ -756,7 +785,7 @@ impl World {
 
         for mech in &mut self.mechs {
             mech.dwell.clear();
-            for holder in &mut mech.holders { holder.piece = None; }
+            for holder in &mut mech.holders { holder.piece = None; holder.from = None; }
         }
         self.bristles.clear();
         self.settle.clear();
@@ -765,6 +794,7 @@ impl World {
         self.contact_bodies.clear();
         for (i, p) in self.pieces.iter_mut().enumerate() {
             p.counted_on_field = false;
+            p.loose_until = 0.0;
             if i == active {
                 p.at = PieceWhere::Free;
                 p.shown = Pose::new(pos, orientation);
@@ -1159,64 +1189,63 @@ impl World {
             let mid = self.mechs[mi].id;
             // let go
             if release.contains(&mid) {
-                for hi in 0..self.mechs[mi].holders.len() {
-                    let Some(pi) = self.mechs[mi].holders[hi].piece.take() else { continue };
-                    let h = self.mechs[mi].holders[hi].clone();
-                    let hp = self.link_pose(h.link).mul(&h.pose);
-                    let k = &self.kinds[self.pieces[pi].kind];
-                    let (_, lay) = k.resting();
-                    let quat = qmul(hp.quat, lay);
-                    let (lv, _) = self.engine.velocity_at(self.links[h.link].body, hp.pos);
-                    let dir = hp.rotate([1.0, 0.0, 0.0]);
-                    let speed = match h.release {
-                        Release::Place { eject } => eject,
-                        Release::Launch { shaft, efficiency } => {
-                            let s = self.shafts.iter().find(|s| s.id == shaft);
-                            let r = self.rollers.iter().find(|r| self.shafts[r.shaft].id == shaft).map_or(0.05, |r| r.radius);
-                            s.map_or(0.0, |s| s.omega.abs() * r * efficiency)
-                        }
-                    };
-                    let lin = add(lv, scale(dir, speed));
-                    self.engine.set_free(self.pieces[pi].jnt, hp.pos, quat, lin, [0.0; 3]);
-                    self.pieces[pi].at = PieceWhere::Free;
-                    self.pieces[pi].collides = true;
-                    self.engine.set_stored(self.pieces[pi].body, false);
-                    relocated = true;
-                    self.pieces[pi].shown = Pose::new(hp.pos, quat);
-                    self.seat_if_close(pi);
-                }
+                for hi in 0..self.mechs[mi].holders.len() { relocated |= self.let_go(mi, hi); }
             }
+            self.mechs[mi].wait = (self.mechs[mi].wait - self.dt).max(0.0);
+            // a flywheel up to speed shoots what it's been fed
+            for hi in 0..self.mechs[mi].holders.len() {
+                let h = &self.mechs[mi].holders[hi];
+                if let Release::Launch { shaft, .. } = h.release && h.settled().is_some() && self.up_to_speed(shaft) { relocated |= self.let_go(mi, hi); }
+            }
+            while self.hand_on(mi) { relocated = true; }
             // pick up
             let Some((link, zpose, size, drive, filter, acquire)) = self.mechs[mi].pickup.clone() else { continue };
             let running = drive.is_none_or(|d| self.cmd.run.get(&d).is_some_and(|v| *v > 0.0));
-            let free_holder = self.mechs[mi].holders.iter().position(|h| h.piece.is_none());
+            // as many at once as it has places for, those it's already drawing in first
+            let mut room = if running { self.mechs[mi].holders.iter().filter(|h| h.piece.is_none()).count() } else { 0 };
             let zp = self.link_pose(link).mul(&zpose);
             let inv = zp.inverse();
-            let mut seen = vec![];
-            for pi in 0..self.pieces.len() {
-                if self.pieces[pi].at != PieceWhere::Free { continue; }
-                let k = &self.kinds[self.pieces[pi].kind];
-                if !filter.is_empty() && !filter.contains(&k.id) { continue; }
-                let (pos, quat) = self.engine.free_pose(self.pieces[pi].jnt);
-                let l = inv.apply(pos);
-                let inside = (0..3).all(|i| l[i].abs() <= size[i] / 2.0 + 0.4 * k.bound().min(0.1));
-                if inside && running && free_holder.is_some() {
-                    seen.push(pi);
-                    // the rollers have it: it moves with the mechanism while it's drawn in (a piece
-                    // dropped through a funnel doesn't fall out the bottom)
-                    let (lv, _) = self.engine.velocity_at(self.links[link].body, pos);
-                    self.engine.set_free(self.pieces[pi].jnt, pos, quat, lv, [0.0; 3]);
-                    let t = self.mechs[mi].dwell.entry(pi).or_insert(0.0);
-                    *t += self.dt;
-                    if *t >= acquire {
-                        let h = free_holder.unwrap();
-                        self.mechs[mi].holders[h].piece = Some(pi);
-                        self.pieces[pi].at = PieceWhere::Held { mech: mid };
-                        relocated = true;
-                        if self.game.is_some() { self.matched.log.push(crate::game::Event { time: self.matched.time, what: format!("picked up {}", k.name), points: 0.0 }); }
-                        break;
-                    }
+            let mut inside: Vec<(usize, Pose)> = vec![];
+            if room > 0 {
+                for (pi, p) in self.pieces.iter().enumerate() {
+                    if p.at != PieceWhere::Free || self.time < p.loose_until { continue; }
+                    let k = &self.kinds[p.kind];
+                    if !filter.is_empty() && !filter.contains(&k.id) { continue; }
+                    let (pos, quat) = self.engine.free_pose(p.jnt);
+                    let l = inv.apply(pos);
+                    if (0..3).all(|i| l[i].abs() <= size[i] / 2.0 + 0.4 * k.bound().min(0.1)) { inside.push((pi, Pose::new(pos, quat))); }
                 }
+            }
+            let begun = |m: &MechRt, pi: usize| m.dwell.get(&pi).copied().unwrap_or(0.0);
+            inside.sort_by(|a, b| begun(&self.mechs[mi], b.0).total_cmp(&begun(&self.mechs[mi], a.0)));
+            let mut seen = vec![];
+            for (pi, at) in inside {
+                if room == 0 { break; }
+                room -= 1;
+                seen.push(pi);
+                // the rollers have it: it moves with the mechanism while it's drawn in (a piece
+                // dropped through a funnel doesn't fall out the bottom)
+                let (mut lv, _) = self.engine.velocity_at(self.links[link].body, at.pos);
+                // and rollers pull it in as the robot drives on, out of the next one's way
+                if drive.is_some() && let Some(to) = self.mechs[mi].holders.iter().filter(|h| h.piece.is_none())
+                    .map(|h| sub(self.link_pose(h.link).mul(&h.pose).pos, at.pos)).min_by(|a, b| len(*a).total_cmp(&len(*b))) {
+                    lv = add(lv, scale(norm(to), DRAW_SPEED.min(len(to) / self.dt)));
+                }
+                self.engine.set_free(self.pieces[pi].jnt, at.pos, at.quat, lv, [0.0; 3]);
+                let t = self.mechs[mi].dwell.entry(pi).or_insert(0.0);
+                *t += self.dt;
+                if *t < acquire { continue; }
+                // a store fills from its first place, an intake takes each piece in its own lane
+                let first = self.mechs[mi].flows;
+                let lane = |h: &HolderRt| if first { 0.0 } else { len(sub(self.link_pose(h.link).mul(&h.pose).pos, at.pos)) };
+                let Some(h) = self.mechs[mi].holders.iter().enumerate().filter(|(_, h)| h.piece.is_none()).min_by(|a, b| lane(a.1).total_cmp(&lane(b.1))).map(|x| x.0) else { break };
+                let from = Some((self.link_pose(0).inverse().mul(&at), 0.0, SETTLE_IN));
+                self.mechs[mi].holders[h].piece = Some(pi);
+                self.mechs[mi].holders[h].from = from;
+                self.pieces[pi].at = PieceWhere::Held { mech: mid };
+                relocated = true;
+                let name = &self.kinds[self.pieces[pi].kind].name;
+                if self.game.is_some() { self.matched.log.push(crate::game::Event { time: self.matched.time, what: format!("picked up {name}"), points: 0.0 }); }
             }
             self.mechs[mi].dwell.retain(|k, _| seen.contains(k));
         }
@@ -1225,10 +1254,19 @@ impl World {
             for hi in 0..self.mechs[mi].holders.len() {
                 let h = self.mechs[mi].holders[hi].clone();
                 let Some(pi) = h.piece else { continue };
-                let hp = self.link_pose(h.link).mul(&h.pose);
+                let mut hp = self.link_pose(h.link).mul(&h.pose);
                 let k = &self.kinds[self.pieces[pi].kind];
                 let (_, lay) = k.resting();
-                self.pieces[pi].shown = Pose::new(hp.pos, qmul(hp.quat, lay));
+                let rest = qmul(hp.quat, lay);
+                let mut quat = rest;
+                if let Some((from, t, total)) = h.from {
+                    let from = self.link_pose(0).mul(&from);
+                    let f = (t / total).clamp(0.0, 1.0);
+                    hp.pos = add(scale(from.pos, 1.0 - f), scale(hp.pos, f));
+                    if f < 1.0 { quat = from.quat; }
+                    self.mechs[mi].holders[hi].from = (t < total).then_some((h.from.unwrap().0, t + self.dt, total));
+                }
+                self.pieces[pi].shown = Pose::new(hp.pos, quat);
                 let m = k.mass;
                 self.engine.push(self.links[h.link].body, [0.0, 0.0, -m * G], hp.pos);
             }
@@ -1247,6 +1285,117 @@ impl World {
             }
         }
         relocated
+    }
+
+    /// Lets go of what's in a holder: placed, or launched at the flywheel's speed, which pays for it.
+    fn let_go(&mut self, mi: usize, hi: usize) -> bool {
+        let Some(pi) = self.mechs[mi].holders[hi].piece.take() else { return false };
+        self.mechs[mi].holders[hi].from = None;
+        let h = self.mechs[mi].holders[hi].clone();
+        let hp = self.link_pose(h.link).mul(&h.pose);
+        let (_, lay) = self.kinds[self.pieces[pi].kind].resting();
+        let mass = self.kinds[self.pieces[pi].kind].mass;
+        let quat = qmul(hp.quat, lay);
+        let (lv, _) = self.engine.velocity_at(self.links[h.link].body, hp.pos);
+        let speed = match h.release {
+            Release::Place { eject } => eject,
+            Release::Launch { shaft, efficiency } => {
+                let r = self.rollers.iter().find(|r| self.shafts[r.shaft].id == shaft).map_or(0.05, |r| r.radius);
+                self.shafts.iter_mut().find(|s| s.id == shaft).map_or(0.0, |s| {
+                    let speed = s.omega.abs() * r * efficiency;
+                    // the energy came out of the wheel: the next shot waits for it to spin back up
+                    let left = (s.omega * s.omega - mass * speed * speed / s.inertia.max(1e-7)).max(0.0).sqrt();
+                    s.omega = left.copysign(s.omega);
+                    s.omega_before = s.omega;
+                    speed
+                })
+            }
+        };
+        let lin = add(lv, scale(hp.rotate([1.0, 0.0, 0.0]), speed));
+        self.free_piece(pi, Pose::new(hp.pos, quat), lin);
+        self.seat_if_close(pi);
+        true
+    }
+
+    /// Puts a held piece back in the world, moving at `lin`.
+    fn free_piece(&mut self, pi: usize, at: Pose, lin: V3) {
+        self.engine.set_free(self.pieces[pi].jnt, at.pos, at.quat, lin, [0.0; 3]);
+        let p = &mut self.pieces[pi];
+        p.at = PieceWhere::Free;
+        p.collides = true;
+        p.shown = at;
+        p.loose_until = self.time + 0.5;
+        self.engine.set_stored(self.pieces[pi].body, false);
+    }
+
+    /// Whether a flywheel is running and close to the speed it was asked for.
+    fn up_to_speed(&self, shaft: Id) -> bool {
+        let Some((si, s)) = self.shafts.iter().enumerate().find(|(_, s)| s.id == shaft) else { return false };
+        self.drives.iter().any(|d| {
+            let Target::Shaft { shaft } = d.target else { return false };
+            let Some(v) = self.cmd.run.get(&d.id).filter(|v| shaft == si && **v > 0.0) else { return false };
+            // what its motor can reach, if that's less than it was asked for
+            let most = d.motor.free_speed() * self.bus.voltage / 12.0;
+            let asked = if matches!(d.control, Control::Velocity { .. }) { v.min(0.9 * most) } else { 0.85 * most * v / 12.0 };
+            s.omega.abs() >= 0.94 * asked
+        })
+    }
+
+    /// A hand-off (Concept): the first piece goes to the next mechanism, when there's room for it
+    /// there and the drive that feeds it runs. (`concept` asks again until it says no: one with no wait
+    /// between pieces hands on all it has.) Into a mechanism in Full it's dropped for real.
+    fn hand_on(&mut self, mi: usize) -> bool {
+        let Some(p) = self.mechs[mi].pass.clone() else { return false };
+        if self.mechs[mi].wait > 0.0 || !p.drive.is_none_or(|d| self.cmd.run.get(&d).is_some_and(|v| *v > 0.0)) { return false; }
+        let Some((hi, pi)) = self.mechs[mi].holders.iter().enumerate().find_map(|(i, h)| Some((i, h.settled()?))) else { return false };
+        let to = &self.mechs[p.to];
+        let kind = &self.kinds[self.pieces[pi].kind];
+        if to.pickup.as_ref().is_some_and(|x| !x.4.is_empty() && !x.4.contains(&kind.id)) { return false; }
+        let here = self.pieces[pi].shown;
+        if to.full {
+            let Some(drop) = to.pickup.as_ref().map(|x| self.link_pose(x.0).mul(&x.1).pos).or_else(|| to.holders.first().map(|h| self.link_pose(h.link).mul(&h.pose).pos)) else { return false };
+            let clear = 1.6 * kind.bound();
+            if self.pieces.iter().any(|x| x.at == PieceWhere::Free && len(sub(self.engine.free_pose(x.jnt).0, drop)) < clear) { return false; }
+            let (lv, _) = self.engine.velocity_at(self.root_body, drop);
+            self.free_piece(pi, Pose::new(drop, here.quat), lv);
+        } else {
+            let Some(slot) = to.holders.iter().position(|h| h.piece.is_none()) else { return false };
+            let there = self.link_pose(to.holders[slot].link).mul(&to.holders[slot].pose).pos;
+            let took = (len(sub(there, here.pos)) / HAND_SPEED).max(0.05);
+            let from = self.link_pose(0).inverse().mul(&here);
+            let to = &mut self.mechs[p.to];
+            to.holders[slot].piece = Some(pi);
+            to.holders[slot].from = Some((from, 0.0, took));
+            self.pieces[pi].at = PieceWhere::Held { mech: to.id };
+        }
+        self.mechs[mi].holders[hi].piece = None;
+        self.mechs[mi].wait = p.every;
+        if self.mechs[mi].flows { self.move_up(mi); }
+        true
+    }
+
+    /// The pieces in a store move up into the places that have come free ahead of them.
+    fn move_up(&mut self, mi: usize) {
+        let chassis = self.link_pose(0).inverse();
+        let mut next = 0;
+        for hi in 0..self.mechs[mi].holders.len() {
+            let Some(pi) = self.mechs[mi].holders[hi].piece else { continue };
+            if hi != next {
+                let from = chassis.mul(&self.pieces[pi].shown);
+                let h = &mut self.mechs[mi].holders;
+                h[hi].piece = None;
+                h[hi].from = None;
+                h[next].piece = Some(pi);
+                h[next].from = Some((from, 0.0, SETTLE_IN));
+            }
+            next += 1;
+        }
+    }
+
+    /// Whether a store on the robot has room for one more of a kind of piece.
+    fn has_room(&self, kind: &str) -> bool {
+        self.mechs.iter().any(|m| !m.full && m.flows && m.holders.iter().any(|h| h.piece.is_none())
+            && m.pickup.as_ref().is_some_and(|p| p.4.is_empty() || p.4.iter().any(|k| k == kind)))
     }
 
     /// Concept's scoring assist: a piece let go close enough to a seat is seated and counted.
@@ -1343,7 +1492,7 @@ impl World {
         }
         self.settle.retain(|k, _| still.contains(k));
         // Feeders hand a piece to a robot standing by them, as a HUMAN PLAYER would: once it has
-        // stopped there, not while it already holds one of that kind, and not while the last one is
+        // stopped there, not while it already holds one of that kind (unless it has a hopper with room), and not while the last one is
         // still on its way (falling or tumbling; one that ends up on the carpet is the robot's
         // loss), each from its own stock.
         if let Some(root) = self.root_joint.filter(|_| self.scene.game_pieces) {
@@ -1352,7 +1501,7 @@ impl World {
             let stopped = rv[0].hypot(rv[1]) < 0.3;
             for (fi, fd) in g.feeders.iter().enumerate() {
                 if !stopped || self.feeders[fi].left == 0 || self.time - self.feeders[fi].last < fd.interval { continue; }
-                if self.pieces.iter().any(|p| matches!(p.at, PieceWhere::Held { .. }) && self.kinds[p.kind].id == fd.piece) { continue; }
+                if self.pieces.iter().any(|p| matches!(p.at, PieceWhere::Held { .. }) && self.kinds[p.kind].id == fd.piece) && !self.has_room(&fd.piece) { continue; }
                 if len(sub([fd.pos[0], fd.pos[1], 0.0], [rp[0], rp[1], 0.0])) > fd.reach { continue; }
                 let on_its_way = self.feeders[fi].piece.is_some_and(|pi| {
                     let p = &self.pieces[pi];

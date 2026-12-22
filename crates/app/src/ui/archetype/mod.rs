@@ -454,6 +454,22 @@ pub fn inspector(ui: &mut Ui, st: &mut AppState, sim: &Sim) {
             wheel_pick(ui, "assembly_shooter_wheel", &st.lib, wheel, 4.0);
         }
         Params::Climber { length, .. } => dimension("Length", length),
+        Params::FourBar { length, spacing, .. } => { dimension("Bar length", length); dimension("Between the bars", spacing); }
+        Params::Hopper { length, width, height, front, .. } => {
+            dimension("Length", length);
+            dimension("Width", width);
+            dimension("Wall height", height);
+            dimension("Front wall height", front);
+        }
+        Params::Indexer { length, width, gap, .. } => { dimension("Length", length); dimension("Width", width); dimension("Gap", gap); }
+        Params::Hook { travel, length, .. } => { dimension("Reach up", travel); dimension("Length", length); }
+        Params::Panel { length, width, thickness, .. } => { dimension("Length", length); dimension("Width", width); dimension("Thickness", thickness); }
+        Params::Tube { length, size, .. } => { dimension("Length", length); dimension("Size", size); }
+        Params::Roller { width, wheel, .. } => {
+            dimension("Width", width);
+            wheel_pick(ui, "assembly_roller_wheel", &st.lib, wheel, 2.0);
+        }
+        Params::Pivot { width, .. } => dimension("Width", width),
     }
     if let Params::Intake { wheel, .. } | Params::Claw { wheel, .. } | Params::Shooter { wheel, .. } = &t.params
         && let Some(spec) = st.lib.wheel(wheel) {

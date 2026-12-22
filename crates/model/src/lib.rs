@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 pub use math::{Pose, Quat, V3};
 
 pub type Id = u32;
-pub const SCHEMA: u32 = 1;
+/// 2: hoppers, indexers, four-bars, hooks, free parts and hand-offs.
+pub const SCHEMA: u32 = 2;
 /// The chassis link every robot has.
 pub const CHASSIS: Id = 1;
 
@@ -50,12 +51,15 @@ impl Project {
     pub fn from_json(s: &str) -> anyhow::Result<Self> {
         let mut v: serde_json::Value = serde_json::from_str(s)?;
         migrate(&mut v)?;
-        Ok(serde_json::from_value(v)?)
+        let mut p: Project = serde_json::from_value(v)?;
+        p.schema = SCHEMA;
+        Ok(p)
     }
     pub fn fidelity(&self, m: &Mechanism) -> Fidelity { self.force_fidelity.unwrap_or(m.fidelity) }
 }
 
-/// Brings an older file up to the current schema (D10). Schema 1 is the first release.
+/// Brings an older file up to the current schema (D10). Schema 1 is the first release; schema 2 only
+/// adds things, so its files need no change.
 pub fn migrate(v: &mut serde_json::Value) -> anyhow::Result<()> {
     let schema = v.get("schema").and_then(|s| s.as_u64()).unwrap_or(1);
     if schema > SCHEMA as u64 {
@@ -195,6 +199,7 @@ impl Robot {
             Action::Preset { preset } => self.controls.presets.iter().any(|p| p.id == *preset),
             Action::Release { mechanism } => *mechanism != id,
         });
+        for m in &mut self.mechanisms { if let Some(p) = m.pass.as_mut().filter(|p| p.to == Some(id)) { p.to = None; } }
         self.sensors.retain(|s| !links.contains(&s.link()));
         self.mechanisms.retain(|m| m.id != id);
     }
@@ -567,16 +572,28 @@ pub enum Fidelity {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum MechKind { Elevator, Arm, Wrist, Telescope, Intake, Claw, Shooter, Turret, Climber, Custom }
+pub enum MechKind {
+    Elevator, Arm, Wrist, Telescope, Intake, Claw, Shooter, Turret, Climber, Custom,
+    FourBar, Hopper, Indexer, Hook,
+    /// free parts: a mechanism of one piece, to build your own from
+    Panel, Tube, Roller, Pivot,
+}
 
 impl MechKind {
     pub fn label(self) -> &'static str {
         match self {
             MechKind::Elevator => "Elevator", MechKind::Arm => "Arm", MechKind::Wrist => "Wrist",
-            MechKind::Telescope => "Telescope", MechKind::Intake => "Roller intake", MechKind::Claw => "Claw / end effector",
-            MechKind::Shooter => "Shooter", MechKind::Turret => "Turret", MechKind::Climber => "Climber", MechKind::Custom => "Custom",
+            MechKind::Telescope => "Telescope", MechKind::Intake => "Ground intake", MechKind::Claw => "Roller claw",
+            MechKind::Shooter => "Shooter", MechKind::Turret => "Turret", MechKind::Climber => "Climber arm", MechKind::Custom => "Custom",
+            MechKind::FourBar => "Four-bar", MechKind::Hopper => "Hopper", MechKind::Indexer => "Indexer", MechKind::Hook => "Climber hook",
+            MechKind::Panel => "Panel", MechKind::Tube => "Tube", MechKind::Roller => "Roller", MechKind::Pivot => "Pivot",
         }
     }
+    pub const ALL: [MechKind; 18] = [MechKind::Elevator, MechKind::Arm, MechKind::Wrist, MechKind::Telescope, MechKind::Intake, MechKind::Claw,
+        MechKind::Shooter, MechKind::Turret, MechKind::Climber, MechKind::Custom, MechKind::FourBar, MechKind::Hopper, MechKind::Indexer, MechKind::Hook,
+        MechKind::Panel, MechKind::Tube, MechKind::Roller, MechKind::Pivot];
+    /// One free part, not a whole mechanism.
+    pub fn is_part(self) -> bool { matches!(self, MechKind::Panel | MechKind::Tube | MechKind::Roller | MechKind::Pivot) }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -594,8 +611,24 @@ pub struct Mechanism {
     pub pickup: Option<Pickup>,
     #[serde(default)]
     pub holders: Vec<Holder>,
+    /// where its pieces go next (Concept): an intake to a hopper, a hopper to a shooter
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass: Option<Pass>,
     #[serde(default)]
     pub color: String,
+}
+
+/// A hand-off (Concept): the piece in the first holder goes to the next mechanism's first free one.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Pass {
+    /// None: it could hand on, but isn't connected to anything
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Id>,
+    /// seconds for each piece, besides the time to cover the distance; 0: all it has, side by side
+    pub every: f64,
+    /// the drive that must run forward for it; None: it passes whenever there's room
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive: Option<Id>,
 }
 
 impl Mechanism {
@@ -846,7 +879,10 @@ mod tests {
         let s = p.to_json();
         let q = Project::from_json(&s).unwrap();
         assert_eq!(p, q);
-        let newer = s.replacen("\"schema\": 1", "\"schema\": 99", 1);
-        assert!(Project::from_json(&newer).is_err());
+        let now = format!("\"schema\": {SCHEMA}");
+        assert!(s.contains(&now));
+        assert!(Project::from_json(&s.replacen(&now, "\"schema\": 99", 1)).is_err());
+        // a file from before hoppers and hand-offs opens as it is
+        assert_eq!(Project::from_json(&s.replacen(&now, "\"schema\": 1", 1)).unwrap(), p);
     }
 }

@@ -1019,7 +1019,7 @@ fn m6_gate_sweep_3x3x3_by_20() {
 
 /// M6 gate: the REBUILT pack, made from the kickoff guide with no code: it loads clean, its 504
 /// FUEL settle, a FUEL dropped into a HUB scores a point and comes back out of the NEUTRAL ZONE
-/// face, and the field runs faster than real time.
+/// face. (`speed.rs` times it.)
 #[test]
 fn m6_gate_rebuilt_pack() {
     let lib = Library::builtin();
@@ -1034,17 +1034,14 @@ fn m6_gate_rebuilt_pack() {
     let mut p = Project::new("rebuilt");
     p.game = "rebuilt-2026".into();
     let mut w = World::new(&p, &lib, scene).unwrap();
-    let t = std::time::Instant::now();
     while w.time < 3.0 { w.step(); }
-    let secs = t.elapsed().as_secs_f64();
     // the scene's own pieces come first: the dropped FUEL is the first
     let out = w.piece_positions()[0].0;
-    println!("3 s of field in {secs:.2} s ({:.1}x real time, {} pieces); the dropped FUEL is at {:?}; {:?}", 3.0 / secs, w.piece_positions().len(), out.map(|v| (v * 100.0).round() / 100.0), w.matched.log.iter().map(|e| (&e.what, e.points)).collect::<Vec<_>>());
+    println!("{} pieces; the dropped FUEL is at {:?}; {:?}", w.piece_positions().len(), out.map(|v| (v * 100.0).round() / 100.0), w.matched.log.iter().map(|e| (&e.what, e.points)).collect::<Vec<_>>());
     assert!(w.matched.log.iter().any(|e| e.what == "scored Blue HUB" && e.points == 1.0), "the HUB counts it");
     assert!(out[0] > hub.center[0] + 0.6 && out[2] < 1.0, "and sends it back out toward the NEUTRAL ZONE");
     // (feeders' stock waits out of sight below the field)
     assert!(w.piece_positions().iter().filter(|(p, _)| p[2] > -10.0).all(|(p, _)| p[2] > -0.05 && p[2] < 3.0), "everything stays on the field");
-    assert!(secs < 3.0, "faster than real time");
 }
 
 /// 2025 manual 6.4: ALGAE counts in the PROCESSOR once it has gone through the opening (2 ft. 4 in.
@@ -1147,4 +1144,91 @@ fn the_hub_counts_fuel_through_its_hexagon() {
     println!("pieces {:?}, log {:?}", w.piece_positions().iter().map(|p| p.0).collect::<Vec<_>>(), log.iter().map(|e| (&e.what, e.points)).collect::<Vec<_>>());
     assert_eq!(log.len(), 1, "only the FUEL that went through the opening");
     assert_eq!(log[0].what, "scored Blue HUB");
+}
+
+/// A 2026-style robot in Concept: a wide folding intake, a hopper and a shooter, connected.
+fn hopper_robot() -> (Project, [Id; 3]) {
+    let mut p = Project::new("hopper");
+    p.game = "rebuilt-2026".into();
+    let r = &mut p.robot;
+    let ids = [MechKind::Intake, MechKind::Hopper, MechKind::Shooter].map(|k| {
+        let mut t = Template::default_for(k).unwrap();
+        if let Params::Intake { height, width, abreast, .. } = &mut t.params { *height = 0.18; *width = 0.6; *abreast = 3; }
+        let id = templates::add(r, t).unwrap();
+        templates::connect(r, id);
+        id
+    });
+    (p, ids)
+}
+
+/// Creating a robot (SPEC 4.5): pieces go somewhere. Driven over a line of FUEL with one button
+/// held, the intake folds out, takes them in and passes them to the hopper, which keeps them. The
+/// shooter's button then feeds and shoots every one, each only once the wheel is up to speed.
+#[test]
+fn an_intake_fills_a_hopper_and_the_hopper_feeds_a_shooter() {
+    let lib = Library::builtin();
+    let (p, [intake, hopper, shooter]) = hopper_robot();
+    let mut scene = Scene::carpet();
+    let line = |i: usize| [1.1 + 0.25 * (i / 3) as f64, (i % 3) as f64 * 0.17 - 0.17, 0.076];
+    scene.pieces = (0..9).map(|i| Spawn { piece: "fuel-2026".into(), pos: line(i), quat: QI, lin: [0.0; 3], ang: [0.0; 3] }).collect();
+    let mut w = World::new(&p, &lib, scene).unwrap();
+    let held = |w: &World, id: Id| w.holders().iter().filter(|h| h.0 == id && h.2).count();
+    let button = |id: Id| {
+        let m = p.robot.mechanism(id).unwrap();
+        let of = |d: Id| p.robot.controls.bindings.iter().find(|b| matches!(b.action, Action::Run { drive, value, .. } if drive == d && value > 0.0)).unwrap().button;
+        let d = p.robot.drives.iter().find(|d| matches!(d.target, DriveTarget::Shaft { shaft } if m.links.contains(&p.robot.shaft(shaft).unwrap().link))).unwrap().id;
+        of(d)
+    };
+    let (take, shoot) = (button(intake), button(shooter));
+    assert_ne!(take, shoot);
+    w.button(take, true);
+    while w.time < 1.0 { w.step(); }
+    w.cmd.drive = [1.0, 0.0, 0.0];
+    while w.time < 3.0 { w.step(); }
+    w.cmd.drive = [0.0; 3];
+    while w.time < 4.0 { w.step(); }
+    w.button(take, false);
+    println!("in the hopper {}, in the intake {}", held(&w, hopper), held(&w, intake));
+    assert_eq!((held(&w, hopper), held(&w, intake)), (9, 0), "all nine ended up in the hopper");
+    // it holds what it has: nothing leaves until it's fed
+    for _ in 0..500 { w.step(); }
+    assert_eq!(held(&w, hopper), 9);
+    w.button(shoot, true);
+    let start = w.time;
+    let mut shots = vec![];
+    let mut left = 9;
+    while w.time < start + 6.0 && left > 0 {
+        w.step();
+        let now = held(&w, hopper) + held(&w, shooter);
+        if now < left {
+            assert_eq!(left - now, 1, "one at a time");
+            left = now;
+            let up = w.piece_positions().iter().filter(|(_, h)| !h).map(|(p, _)| p[2]).fold(0.0, f64::max);
+            assert!(up > 0.4, "shot from the shooter, not dropped out of the hopper");
+            shots.push(w.time - start);
+        }
+    }
+    println!("shots at {:?}", shots.iter().map(|t| (t * 100.0).round() / 100.0).collect::<Vec<_>>());
+    assert_eq!(shots.len(), 9, "all of them");
+    assert!(shots[0] > 0.1, "the wheel spun up first");
+    assert!(shots.windows(2).all(|s| s[1] - s[0] >= 0.05));
+    let rate = 8.0 / (shots[8] - shots[0]);
+    assert!((2.0..15.0).contains(&rate), "{rate:.1} a second");
+}
+
+/// A robot with a hopper keeps being handed FUEL at the OUTPOST until it's full or drives off; one
+/// that can only hold what's in its intake gets one.
+#[test]
+fn an_outpost_fills_a_hopper() {
+    let lib = Library::builtin();
+    let g = sim::game::GamePack::builtin("rebuilt-2026").unwrap();
+    let feeder = g.feeders.iter().find(|f| f.name == "Blue OUTPOST").unwrap().clone();
+    let (p, [_, hopper, _]) = hopper_robot();
+    let mut scene = Scene::field(&g);
+    scene.start = [feeder.pos[0] + 0.62, feeder.pos[1], 0.0];
+    let mut w = World::new(&p, &lib, scene).unwrap();
+    while w.time < 5.0 { w.step(); }
+    let n = w.holders().iter().filter(|h| h.0 == hopper && h.2).count();
+    println!("{n} FUEL in the hopper after 5 s at the OUTPOST");
+    assert!(n >= 5);
 }

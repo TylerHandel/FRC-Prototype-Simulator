@@ -704,12 +704,12 @@ pub fn apply(r: &mut Robot, cp: &Cadpack, to_robot: &Pose, prop: &Proposal, lib:
         let has_rollers = r.shafts.iter().any(|s| links.contains(&s.link));
         let id = r.id();
         let name = r.link(t).map_or("Mechanism".into(), |l| l.name.clone());
-        r.mechanisms.push(Mechanism { id, name, kind: MechKind::Custom, fidelity: if has_rollers { Fidelity::Full } else { Fidelity::Concept }, links, template: None, pickup: None, holders: vec![], color: String::new() });
+        r.mechanisms.push(Mechanism { id, name, kind: MechKind::Custom, fidelity: if has_rollers { Fidelity::Full } else { Fidelity::Concept }, links, template: None, pickup: None, holders: vec![], pass: None, color: String::new() });
     }
     // rollers on links no joint moves (on the chassis): a fixed mechanism of their own, Full
     if r.shafts.iter().any(|s| s.link == CHASSIS) {
         let id = r.id();
-        r.mechanisms.push(Mechanism { id, name: "Rollers on the chassis".into(), kind: MechKind::Custom, fidelity: Fidelity::Full, links: vec![], template: None, pickup: None, holders: vec![], color: String::new() });
+        r.mechanisms.push(Mechanism { id, name: "Rollers on the chassis".into(), kind: MechKind::Custom, fidelity: Fidelity::Full, links: vec![], template: None, pickup: None, holders: vec![], pass: None, color: String::new() });
     }
     if let Some(m) = &prop.module {
         let d = r.drivetrain.get_or_insert_with(Drivetrain::default);

@@ -161,6 +161,64 @@ numbers into a working mechanism. It should guarantee these:
   - Tip margin within 2 % of the static closed form: half the track over the height of the centre
     of mass, in g.
 
+### 4.5 Creating a robot
+
+**The problem.** The app had two builders, "Archetype builder" and "Build". They named the same
+mechanisms differently, and a robot started in one couldn't reach the other's tabs: an archetype
+could never go on the Bench, play a match or be analyzed. Students also met a list of mechanisms
+before they knew which one they needed.
+
+**One place to build.** Every robot has the same tabs: Home, Build, CAD, Bench, Field, Analyze. Build
+always has the same three areas:
+
+| Where | What's there |
+|---|---|
+| Left | **Your robot**: what's on it, nested by what rides on what. **Add**: the three layers below |
+| Middle | The robot, from the side, from the top, or live in 3D. The checks (size, weight, what's missing) sit in one strip above it |
+| Right | The thing you clicked: a few plain numbers first, everything else under **All settings** |
+
+Build has three steps across the top: **Design**, **Controls**, **Drive**.
+
+**Three layers, each one a way in.** Every layer makes the same kind of thing, so a student can start
+at any layer and go down one whenever they want more say.
+
+1. **Jobs: "What should it do?"** The list comes from the game pack: get a piece off the floor, take
+   one from a station, carry a lot, score in each goal, climb. Each job shows whether the robot
+   can do it yet. Clicking a job offers ways to do it, each with a reason, and one click adds the
+   whole thing sized for that piece and that goal. A new game's pack makes its own jobs, so this
+   works on kickoff day.
+2. **Mechanisms: "Which one?"** A catalogue grouped by purpose: Get, Move, Store, Score, Climb. Each
+   mechanism arrives sized for the piece chosen at the top.
+3. **Parts: "My own."** Bare panels, tubes, rollers, pivots and slides. Anything can ride on
+   anything. **Draw a panel** lays one down with a drag, so a hopper is four drags.
+
+**Going down a layer: Split into parts.** A hopper, claw, indexer or intake turns into the panels,
+rollers and pivot it's made of, in the same places and on the same buttons. From there each part is
+the student's own.
+
+**Suggestions say why, and can be tested.** A suggestion gives its reason ("CORAL is hard, so soft
+wheels", "rollers at twice your top speed"). Its numbers come from three places:
+
+- published rules of thumb: rollers move at least twice as fast as the robot, and hard pieces want
+  soft wheels while squishy ones want firm rollers;
+- the piece's and the goal's own sizes, from the library and the game pack;
+- the app's own physics, for squeeze, where no source gives a number. **Find the best on the Bench**
+  runs the candidates and offers the winner.
+
+**Pieces go somewhere.** Each mechanism can hand its pieces to the next: intake to hopper to shooter.
+Adding a mechanism connects it to the ones it obviously belongs between, and the inspector shows and
+changes the connection. In Concept a hand-off takes time that grows with distance.
+
+**Tests:**
+
+- every job in every built-in pack has at least one way, and adding it makes the job read as done;
+- every suggested intake and claw gets its piece on the Bench, in Full;
+- splitting a mechanism into parts moves nothing and keeps its buttons;
+- every mechanism in the catalogue starts legal in both games, or says why not.
+
+**Person:** a student who has never seen the app builds a 2026 robot with an intake, a hopper and a
+shooter in five minutes, without help.
+
 ## 5. Mechanisms
 
 Each mechanism behaves like the real one, and a closed-form number guards it.

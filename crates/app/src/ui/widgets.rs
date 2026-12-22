@@ -101,6 +101,17 @@ pub fn wheel_pick(ui: &mut Ui, id: &str, lib: &Library, v: &mut String, near_in:
     changed
 }
 
+pub fn material_pick(ui: &mut Ui, id: &str, lib: &Library, v: &mut String) -> bool {
+    let name = lib.material(v).map_or(v.clone(), |m| m.name.clone());
+    let mut changed = false;
+    egui::ComboBox::from_id_salt(id).selected_text(name).width(180.0).show_ui(ui, |ui| {
+        for m in &lib.materials {
+            if ui.selectable_label(*v == m.id, &m.name).on_hover_text(format!("{:.0} kg/m^3", m.density)).clicked() { *v = m.id.clone(); changed = true; }
+        }
+    });
+    changed
+}
+
 pub fn piece_pick(ui: &mut Ui, id: &str, lib: &Library, v: &mut String) -> bool {
     let name = lib.piece(v).map_or(v.clone(), |p| format!("{} ({})", p.name, p.game));
     let mut changed = false;
