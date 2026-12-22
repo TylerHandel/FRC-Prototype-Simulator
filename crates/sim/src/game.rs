@@ -150,6 +150,10 @@ pub struct Zone {
     pub size: V3,
     #[serde(default)]
     pub euler_deg: V3,
+    /// A regular prism instead of a box (a HUB's hexagonal opening): this many sides, a corner on
+    /// its own x axis, size[1] across its flats and size[2] tall (size[0] is just for show).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sides: Option<u32>,
     pub auto_points: f64,
     pub teleop_points: f64,
     /// how many pieces it can count
@@ -233,7 +237,17 @@ impl Zone {
     pub fn contains(&self, p: V3) -> bool {
         let q = qconj(euler_to_quat(self.euler_deg.map(f64::to_radians)));
         let l = qrot(q, sub(p, self.center));
-        (0..3).all(|i| l[i].abs() <= self.size[i] / 2.0)
+        match self.sides {
+            Some(n) if n >= 3 => {
+                // inside every flat: their normals sit half a side's turn off the corners
+                let step = std::f64::consts::TAU / n as f64;
+                l[2].abs() <= self.size[2] / 2.0 && (0..n).all(|k| {
+                    let a = step * (k as f64 + 0.5);
+                    l[0] * a.cos() + l[1] * a.sin() <= self.size[1] / 2.0
+                })
+            }
+            _ => (0..3).all(|i| l[i].abs() <= self.size[i] / 2.0),
+        }
     }
 }
 
@@ -415,6 +429,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_hexagonal_zone_holds_points_inside_its_flats() {
+        let z = Zone { name: "hex".into(), alliance: String::new(), piece: String::new(), center: [1.0, 2.0, 1.6], size: [1.2230, 1.0592, 0.35], euler_deg: [0.0; 3],
+            sides: Some(6), auto_points: 1.0, teleop_points: 1.0, capacity: 1, seat: None, support: None, exit: None, mirror: false };
+        let at = |x: f64, y: f64, h: f64| z.contains([1.0 + x, 2.0 + y, 1.6 + h]);
+        assert!(at(0.0, 0.0, 0.0));
+        assert!(at(0.6, 0.0, 0.0), "out to a corner along x");
+        assert!(at(0.0, 0.52, 0.0) && !at(0.0, 0.54, 0.0), "a flat faces y, 0.5296 out");
+        assert!(at(0.30, 0.52, 0.0) && !at(0.32, 0.52, 0.0), "the corner at 60 degrees");
+        assert!(!at(0.5, 0.5, 0.0), "the square's corner is outside");
+        assert!(!at(0.0, 0.0, 0.2), "above it");
+        let square = Zone { sides: None, ..z.clone() };
+        assert!(square.contains([1.5, 2.5, 1.6]) && !square.contains([1.7, 2.0, 1.6]));
     }
 
     #[test]

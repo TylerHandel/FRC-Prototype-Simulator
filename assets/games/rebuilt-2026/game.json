@@ -12,11 +12,12 @@
     { "name": "Centre line", "shape": { "box": { "size": [0.05, 8.069, 0.002] } }, "pos": [0, 0, 0.001], "ghost": true },
 
     { "name": "Blue HUB", "shape": { "box": { "size": [1.194, 1.194, 1.40] } }, "pos": [-3.6452, 0, 0.70], "color": "#3b6fc4", "mirror": true, "mirror_color": "#c94f4f" },
-    { "name": "Blue HUB rim, wall side", "shape": { "box": { "size": [0.03, 1.194, 0.43] } }, "pos": [-4.2272, 0, 1.615], "color": "#b9c6d3", "mirror": true },
-    { "name": "Blue HUB rim, centre side", "shape": { "box": { "size": [0.03, 1.194, 0.43] } }, "pos": [-3.0632, 0, 1.615], "color": "#b9c6d3", "mirror": true },
-    { "name": "Blue HUB rim, north", "shape": { "box": { "size": [1.194, 0.03, 0.43] } }, "pos": [-3.6452, 0.582, 1.615], "color": "#b9c6d3", "mirror": true },
-    { "name": "Blue HUB rim, south", "shape": { "box": { "size": [1.194, 0.03, 0.43] } }, "pos": [-3.6452, -0.582, 1.615], "color": "#b9c6d3", "mirror": true },
-
+    { "name": "Blue HUB rim, centre side, north", "shape": { "box": { "size": [0.030, 0.6502, 0.43] } }, "pos": [-3.1736, 0.2723, 1.615], "euler_deg": [0, 0, 30], "color": "#b9c6d3", "mirror": true },
+    { "name": "Blue HUB rim, north", "shape": { "box": { "size": [0.030, 0.6502, 0.43] } }, "pos": [-3.6452, 0.5446, 1.615], "euler_deg": [0, 0, 90], "color": "#b9c6d3", "mirror": true },
+    { "name": "Blue HUB rim, wall side, north", "shape": { "box": { "size": [0.030, 0.6502, 0.43] } }, "pos": [-4.1168, 0.2723, 1.615], "euler_deg": [0, 0, 150], "color": "#b9c6d3", "mirror": true },
+    { "name": "Blue HUB rim, wall side, south", "shape": { "box": { "size": [0.030, 0.6502, 0.43] } }, "pos": [-4.1168, -0.2723, 1.615], "euler_deg": [0, 0, 210], "color": "#b9c6d3", "mirror": true },
+    { "name": "Blue HUB rim, south", "shape": { "box": { "size": [0.030, 0.6502, 0.43] } }, "pos": [-3.6452, -0.5446, 1.615], "euler_deg": [0, 0, 270], "color": "#b9c6d3", "mirror": true },
+    { "name": "Blue HUB rim, centre side, south", "shape": { "box": { "size": [0.030, 0.6502, 0.43] } }, "pos": [-3.1736, -0.2723, 1.615], "euler_deg": [0, 0, 330], "color": "#b9c6d3", "mirror": true },
     { "name": "Blue BUMP north, approach", "shape": { "box": { "size": [0.583, 1.854, 0.015] } }, "pos": [-3.925, 1.522, 0.082], "euler_deg": [0,-15,0], "color": "#234ba2", "mirror": true, "mirror_color": "#ae2731" },
     { "name": "Blue BUMP north, descent", "shape": { "box": { "size": [0.583, 1.854, 0.015] } }, "pos": [-3.365, 1.522, 0.082], "euler_deg": [0,15,0], "color": "#234ba2", "mirror": true, "mirror_color": "#ae2731" },
     { "name": "Blue BUMP south, approach", "shape": { "box": { "size": [0.583, 1.854, 0.015] } }, "pos": [-3.925,-1.522, 0.082], "euler_deg": [0,-15,0], "color": "#234ba2", "mirror": true, "mirror_color": "#ae2731" },
@@ -47,7 +48,7 @@
     { "name": "Blue OUTPOST", "piece": "fuel-2026", "alliance": "blue", "pos": [-8.17, -3.3686, 0.82], "dir": [1, 0, -0.27], "speed": 2.0, "interval": 0.6, "reach": 1.6, "stock": 24, "mirror": true }
   ],
   "zones": [
-    { "name": "Blue HUB", "alliance": "blue", "piece": "fuel-2026", "center": [-3.6452, 0, 1.60], "size": [1.05, 1.05, 0.35],
+    { "name": "Blue HUB", "alliance": "blue", "piece": "fuel-2026", "center": [-3.6452, 0, 1.60], "size": [1.2230, 1.0592, 0.35], "sides": 6,
       "auto_points": 1, "teleop_points": 1, "capacity": 100000,
       "exit": { "pos": [-2.848, 0, 0.84], "dir": [1, 0, 0], "speed": 1.2 }, "mirror": true }
   ],

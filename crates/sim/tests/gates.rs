@@ -784,8 +784,12 @@ fn m4_gate_station_to_l4_cycles() {
         let inset = 0.051; // L4 centreline measured from the CAD face
         let out = inset + half + 0.03;
         let stand = [seat[0] + n[0] * out, seat[1] + n[1] * out, (-n[1]).atan2(-n[0])];
-        bot.around(&mut w, reef, stand);
-        assert!(bot.go(&mut w, stand, 10.0, |w, d| if d < 2.0 { w.cmd.targets.insert(elev, top); }), "reached {name}");
+        // line up half a metre out, square to the face, then drive straight in raising the claw (a
+        // driver who slides along the face with the claw up sweeps the CORAL into the next branch)
+        let line_up = [stand[0] + n[0] * 0.5, stand[1] + n[1] * 0.5, stand[2]];
+        bot.around(&mut w, reef, line_up);
+        assert!(bot.go(&mut w, line_up, 10.0, |_, _| {}), "lined up for {name}");
+        assert!(bot.go(&mut w, stand, 10.0, |w, _| { w.cmd.targets.insert(elev, top); }), "reached {name}");
         bot.elevator(&mut w, top);
         assert!(bot.wait(&mut w, 3.0, |w| w.snapshot().drives.iter().any(|d| d.id == elev && (d.position - top).abs() < 0.01)), "elevator up for {name}");
         let before = w.matched.score;
@@ -794,6 +798,7 @@ fn m4_gate_station_to_l4_cycles() {
         w.step();
         w.cmd.release.clear();
         println!("{name}: holder at {:?}, seat {:?}, {:.3} m apart, score {} -> {} at {:.1} s", h.map(|x| (x * 1000.0).round() / 1000.0), seat, len(sub(h, seat)), before, w.matched.score, w.time);
+
         assert!(w.matched.score - before == 5.0, "{name} scored 5");
         scored_at.push(w.time);
         // back off before lowering, or the claw comes down on the branches
@@ -806,7 +811,9 @@ fn m4_gate_station_to_l4_cycles() {
     for (e, name) in log.iter().zip(targets) { assert_eq!(e.what, format!("scored {name}")); }
     let cycles: Vec<f64> = scored_at.windows(2).map(|x| x[1] - x[0]).collect();
     println!("cycles {cycles:.1?} s");
-    assert!(cycles.iter().all(|c| *c > 3.0 && *c < 15.0), "plausible cycle times");
+    // the scripted driver stops dead at every waypoint round the REEF, so it is slower than a
+    // student would be; real L4 cycles run about 6-20 s
+    assert!(cycles.iter().all(|c| *c > 3.0 && *c < 20.0), "plausible cycle times");
     assert!(w.engine.finite());
 }
 
@@ -1038,4 +1045,106 @@ fn m6_gate_rebuilt_pack() {
     // (feeders' stock waits out of sight below the field)
     assert!(w.piece_positions().iter().filter(|(p, _)| p[2] > -10.0).all(|(p, _)| p[2] > -0.05 && p[2] < 3.0), "everything stays on the field");
     assert!(secs < 3.0, "faster than real time");
+}
+
+/// 2025 manual 6.4: ALGAE counts in the PROCESSOR once it has gone through the opening (2 ft. 4 in.
+/// wide, its sill 7 in. off the carpet). One pushed along the carpet into the wall below the
+/// opening doesn't count; one sent through the opening does.
+#[test]
+fn processor_counts_algae_through_the_opening_only() {
+    let lib = Library::builtin();
+    let g = sim::game::GamePack::builtin("reefscape-2025").unwrap();
+    let zone = g.zones.iter().find(|z| z.name == "Blue PROCESSOR").unwrap().clone();
+    let r = 16.25 * 0.0254 / 2.0;
+    let wall = -g.field.width / 2.0;
+    let run = |pos: V3, lin: V3| {
+        let mut scene = Scene::field(&g);
+        scene.game_pieces = false;
+        scene.pieces.push(Spawn { piece: "algae-2025".into(), pos, quat: QI, lin, ang: [0.0; 3] });
+        let mut w = World::new(&Project::new("processor"), &lib, scene).unwrap();
+        while w.time < 3.0 { w.step(); }
+        println!("ball at {:?}, log {:?}", w.piece_positions()[0].0, w.matched.log.iter().map(|e| (&e.what, e.points)).collect::<Vec<_>>());
+        (w.piece_positions()[0].0, w.matched.score)
+    };
+    // rolled along the carpet into the wall under the middle of the opening
+    let (at, score) = run([zone.center[0], wall + 0.8, r], [0.0, -1.5, 0.0]);
+    assert!(at[1] > wall, "the wall below the opening stops a ball on the carpet");
+    assert_eq!(score, 0.0, "a ball on the carpet in front of the PROCESSOR doesn't count");
+    // lifted clear of the sill and pushed through the middle of the opening, as a robot would
+    let (at, score) = run([zone.center[0], wall + r + 0.05, 7.0 * 0.0254 + r + 0.03], [0.0, -2.0, 0.3]);
+    assert!(at[1] < wall, "a ball through the opening ends up in the PROCESSOR");
+    assert_eq!(score, 6.0, "and counts once");
+}
+
+/// A CORAL STATION holds its own stock (2025 manual 6.3.4.1: 57-60 CORAL per ALLIANCE, split
+/// behind its two stations) and its HUMAN PLAYER hands them to a robot standing by it one at a
+/// time, the next once the last is down. When its stock is gone it has nothing more.
+#[test]
+fn a_coral_station_hands_out_its_own_stock() {
+    let lib = Library::builtin();
+    let feed = |stock: Option<u32>, secs: f64| {
+        let mut g = sim::game::GamePack::builtin("reefscape-2025").unwrap();
+        let fi = g.feeders.iter().position(|f| f.name == "Blue CORAL STATION south").unwrap();
+        if let Some(n) = stock { g.feeders[fi].stock = n; }
+        let f = g.feeders[fi].clone();
+        let mut scene = Scene::field(&g);
+        // a robot with nothing to catch them with, parked facing the station a metre out
+        let d = { let n = f.dir[0].hypot(f.dir[1]); [f.dir[0] / n, f.dir[1] / n] };
+        scene.start = [f.pos[0] + d[0] * 1.0, f.pos[1] + d[1] * 1.0, (-d[1]).atan2(-d[0])];
+        let mut w = World::new(&Project::new("feed"), &lib, scene).unwrap();
+        let on_field = |w: &World| w.snapshot().pieces.iter().filter(|p| p.kind == "coral-2025").count();
+        let marks = on_field(&w);
+        let (mut n, mut times) = (marks, vec![]);
+        while w.time < secs {
+            w.step();
+            let now = on_field(&w);
+            if now > n { times.push(w.time); n = now; }
+        }
+        let gaps: Vec<f64> = times.windows(2).map(|t| t[1] - t[0]).collect();
+        (times.len(), gaps, f)
+    };
+    let (handed, gaps, f) = feed(None, 25.0);
+    println!("handed out {handed} of {} in 25 s, gaps {gaps:.2?}", f.stock);
+    assert_eq!(f.stock, 29, "the pack gives the station its share of the CORAL");
+    assert!(handed > 8, "more than the old shared pool of 8 for the whole field");
+    assert!(gaps.iter().all(|g| *g >= f.interval - 0.01), "one at a time, no faster than the station's interval");
+    let (handed, _, _) = feed(Some(3), 15.0);
+    assert_eq!(handed, 3, "a station with 3 left hands out 3 and then nothing");
+}
+
+/// Pieces waiting off the field (a feeder's stock, held or gone) are stored by the engine: they
+/// touch nothing and sleep, so a full field of stock costs next to nothing to step.
+#[test]
+fn stored_pieces_sleep() {
+    let lib = Library::builtin();
+    let g = sim::game::GamePack::builtin("reefscape-2025").unwrap();
+    let mut w = World::new(&Project::new("store"), &lib, Scene::field(&g)).unwrap();
+    while w.time < 1.0 { w.step(); }
+    let (trees, awake, _) = w.engine.awake();
+    println!("{awake} of {trees} trees awake");
+    assert!(trees > 100, "the stations' stock is there");
+    assert!(awake <= 3, "only the robot (and anything it touches) is awake");
+}
+
+/// 2026 manual: the HUB takes FUEL through a hexagonal opening 41.7 in. across its flats, a
+/// corner pointing down the field. FUEL dropped in by a corner of the hexagon counts; FUEL landing
+/// on the HUB's square top outside the hexagon (inside the old square rim) doesn't.
+#[test]
+fn the_hub_counts_fuel_through_its_hexagon() {
+    let lib = Library::builtin();
+    let g = sim::game::GamePack::builtin("rebuilt-2026").unwrap();
+    let hub = g.zones.iter().find(|z| z.name == "Blue HUB").unwrap().clone();
+    assert_eq!(hub.sides, Some(6));
+    let c = hub.center;
+    let mut scene = Scene::field(&g);
+    scene.game_pieces = false;
+    for (dx, dy) in [(0.45, 0.0), (0.5, 0.5)] {
+        scene.pieces.push(Spawn { piece: "fuel-2026".into(), pos: [c[0] + dx, c[1] + dy, 2.3], quat: QI, lin: [0.0; 3], ang: [0.0; 3] });
+    }
+    let mut w = World::new(&Project::new("hub"), &lib, scene).unwrap();
+    while w.time < 2.0 { w.step(); }
+    let log: Vec<_> = w.matched.log.iter().filter(|e| e.points > 0.0).collect();
+    println!("pieces {:?}, log {:?}", w.piece_positions().iter().map(|p| p.0).collect::<Vec<_>>(), log.iter().map(|e| (&e.what, e.points)).collect::<Vec<_>>());
+    assert_eq!(log.len(), 1, "only the FUEL that went through the opening");
+    assert_eq!(log[0].what, "scored Blue HUB");
 }

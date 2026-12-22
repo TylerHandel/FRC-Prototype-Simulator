@@ -9,6 +9,8 @@ pub struct Engine {
     data: MjData<Box<MjModel>>,
     /// forces and torques applied this step, per body (cleared after each step)
     applied: Vec<[f64; 6]>,
+    /// each geom's contype and conaffinity as compiled, to put back after `set_stored(.., true)`
+    geom_masks: Vec<(i32, i32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,8 +20,39 @@ impl Engine {
     pub fn from_xml(xml: &str) -> anyhow::Result<Self> {
         let model = MjModel::from_xml_string(xml).map_err(|e| anyhow::anyhow!("MuJoCo could not build the model: {e:?}"))?;
         let nbody = model.ffi().nbody as usize;
+        let geom_masks = model.geom_contype().iter().zip(model.geom_conaffinity()).map(|(t, a)| (*t, *a)).collect();
         let data = MjData::new(Box::new(model));
-        Ok(Engine { data, applied: vec![[0.0; 6]; nbody] })
+        Ok(Engine { data, applied: vec![[0.0; 6]; nbody], geom_masks })
+    }
+
+    /// Stores a free body out of the way, or brings it back: stored, it touches nothing (its
+    /// contact masks are zero, so the broadphase skips it) and floats (gravity compensated), so it
+    /// lies still, MuJoCo puts it to sleep and it costs next to nothing however many there are.
+    pub fn set_stored(&mut self, b: usize, stored: bool) {
+        // SAFETY: contact masks and gravity compensation are model fields MuJoCo reads afresh each
+        // step; nothing else holds a reference to the model while we change them.
+        let m = unsafe { self.data.model_mut() };
+        let (adr, n) = (m.body_geomadr()[b], m.body_geomnum()[b]);
+        let (mut bt, mut ba) = (0, 0);
+        if adr >= 0 {
+            for g in adr as usize..(adr + n) as usize {
+                let (t, a) = if stored { (0, 0) } else { self.geom_masks[g] };
+                m.geom_contype_mut()[g] = t;
+                m.geom_conaffinity_mut()[g] = a;
+                bt |= t;
+                ba |= a;
+            }
+        }
+        m.body_contype_mut()[b] = bt;
+        m.body_conaffinity_mut()[b] = ba;
+        m.body_gravcomp_mut()[b] = if stored { 1.0 } else { 0.0 };
+        // MuJoCo only works out gravity compensation when the compiled model had some
+        // SAFETY: as above
+        let f = unsafe { m.ffi_mut() };
+        if stored {
+            f.ngravcomp = f.ngravcomp.max(1);
+            f.flg_gravcomp = true;
+        }
     }
 
     pub fn id(&self, kind: Obj, name: &str) -> Option<usize> {
@@ -183,6 +216,11 @@ impl Engine {
     /// resets the model to its start when a number goes bad, which would otherwise hide the
     /// blow-up: a Bench throw scored from the reset state, the robot back at its start)
     pub fn finite(&self) -> bool { self.data.qpos().iter().all(|x| x.is_finite()) && !self.blew_up() }
+    /// (trees, awake trees, awake bodies): how much of the model MuJoCo is still stepping
+    pub fn awake(&self) -> (usize, usize, usize) {
+        let (m, d) = (self.data.model().ffi(), self.data.ffi());
+        (m.ntree as usize, d.ntree_awake.max(0) as usize, d.nbody_awake.max(0) as usize)
+    }
     /// whether MuJoCo has found a bad position, speed or acceleration since the last reset
     pub fn blew_up(&self) -> bool {
         use mujoco_rs::wrappers::mj_data::MjtWarning as W;

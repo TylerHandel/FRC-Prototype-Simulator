@@ -184,6 +184,9 @@ pub struct Module {
     pub drive_ratio: f64,
     pub steer_ratio: f64,
     pub wheel: String,
+    /// where the ratios come from
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Default)]

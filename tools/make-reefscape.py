@@ -35,10 +35,21 @@ def tilt_euler(nx, ny, up_deg):
     pitch = 90.0 - up_deg     # about y: z toward +x by (90 - up)
     return [0.0, round(pitch, 3), round(yaw, 3)]
 
-# the carpet's edge: walls
+# the carpet's edge: walls. Each side wall has its alliance's PROCESSOR opening (2025 manual 5.6:
+# 2 ft. 4 in. wide, 1 ft. 8 in. tall, its bottom 7 in. off the carpet), centred under AprilTag
+# 16 (blue, south wall) or 3 (red, north wall), 1.5 m from the REEF's centre toward the field's.
 wall_h = 0.5
-box("North wall", [0, W / 2 + 0.05, wall_h / 2], [L, 0.1, wall_h], color="#4a4f55")
-box("South wall", [0, -W / 2 - 0.05, wall_h / 2], [L, 0.1, wall_h], color="#4a4f55")
+PROC_W, PROC_H, PROC_SILL = 28 * IN, 20 * IN, 7 * IN
+def side_wall(name, y_sign, px):
+    y = y_sign * (W / 2 + 0.05)
+    lo, hi = px - PROC_W / 2, px + PROC_W / 2
+    box(f"{name}", [(-HX + lo) / 2, y, wall_h / 2], [lo + HX, 0.1, wall_h], color="#4a4f55")
+    box(f"{name}, past the PROCESSOR", [(hi + HX) / 2, y, wall_h / 2], [HX - hi, 0.1, wall_h], color="#4a4f55")
+    box(f"{name} under the PROCESSOR opening", [px, y, PROC_SILL / 2], [PROC_W, 0.1, PROC_SILL], color="#4a4f55")
+    top = PROC_SILL + PROC_H
+    box(f"{name} over the PROCESSOR opening", [px, y, (top + 1.2) / 2], [PROC_W + 0.2, 0.1, 1.2 - top], color="#5d6168")
+side_wall("North wall", 1, REEF_X - 1.5)
+side_wall("South wall", -1, -REEF_X + 1.5)
 box("Blue alliance wall", [-HX - 0.05, 0, 1.0], [0.1, W, 2.0], color="#2b5fad")
 box("Red alliance wall", [HX + 0.05, 0, 1.0], [0.1, W, 2.0], color="#b8312f")
 
@@ -93,21 +104,29 @@ for side, sx, alliance, col in ((-1, -REEF_X, "blue", "#3b6fc4"), (1, REEF_X, "r
                                             peg_tip=[round(s, 4) for s in tip], peg_radius=round(POST_R, 5))))
     # CORAL STATIONS in the corners of the alliance's own wall, feeding toward the field (AprilTags
     # 12 and 13 for blue, 1 and 2 for red)
-    wx = side * HX
+    # Each station's face is the plane of its AprilTag (WPILib's 2025 field layout: tags 12 and 13
+    # at 0.851 m from the alliance wall and 0.655 m from the side, facing 54 degrees into the
+    # field). Behind each station 57-60 CORAL per ALLIANCE are split evenly (2025 manual 6.3.4.1).
     for yy in (1, -1):
-        p = [wx - side * 0.55, yy * (W / 2 - 0.55), 1.0]
-        box(f"{A} CORAL STATION {'north' if yy > 0 else 'south'}", [wx - side * 0.35, yy * (W / 2 - 0.35), 0.6], [0.25, 1.9, 1.2], yaw=yy * side * 54, color="#8d8d93")
-        d = [-side * 0.6, -yy * 0.8, 0.0]
-        n = math.hypot(d[0], d[1])
+        face = [side * (HX - 0.851), yy * (W / 2 - 0.655)]
+        n = [-side * math.cos(math.radians(54)), -yy * math.sin(math.radians(54))]
+        box(f"{A} CORAL STATION {'north' if yy > 0 else 'south'}", [face[0] - n[0] * 0.125, face[1] - n[1] * 0.125, 0.6], [0.25, 1.9, 1.2], yaw=yy * side * 54, color="#8d8d93")
         feeders.append(dict(name=f"{A} CORAL STATION {'north' if yy > 0 else 'south'}", piece="coral-2025", alliance=alliance,
-                            pos=[round(p[0] - side * 0.35, 4), round(p[1] - yy * 0.45, 4), 0.9], dir=[round(d[0] / n, 4), round(d[1] / n, 4), -0.3],
-                            speed=1.2, interval=1.5, reach=1.3))
+                            pos=[round(face[0] + n[0] * 0.3, 4), round(face[1] + n[1] * 0.3, 4), 0.9], dir=[round(n[0], 4), round(n[1], 4), -0.3],
+                            speed=1.2, interval=1.5, reach=1.3, stock=29))
     # PROCESSOR in the side wall between the alliance's REEF and the centre, scored with ALGAE (blue's
     # in the south wall at AprilTag 16, red's in the north wall at 3)
+    # Behind the wall's opening: a floor at the sill's height, sides and a back. An ALGAE counts once
+    # it has gone through the opening (2025 manual 6.4: "passed through the opening of the PROCESSOR
+    # and by the sensor array"), so a robot has to lift it 7 in. and push it through.
     px = sx - side * 1.5
-    box(f"{A} PROCESSOR", [px, side * (W / 2 + 0.2), 0.3], [0.8, 0.4, 0.6], color="#5d6168")
-    zones.append(dict(name=f"{A} PROCESSOR", alliance=alliance, piece="algae-2025", center=[round(px, 4), round(side * (W / 2 - 0.2), 4), 0.35],
-                      size=[0.8, 0.5, 0.6], auto_points=6, teleop_points=6, capacity=99))
+    behind = side * (W / 2 + 0.1)
+    box(f"{A} PROCESSOR floor", [px, behind + side * 0.35, PROC_SILL / 2], [PROC_W, 0.7, PROC_SILL], color="#5d6168")
+    for xx in (-1, 1):
+        box(f"{A} PROCESSOR side", [px + xx * (PROC_W / 2 + 0.05), behind + side * 0.35, 0.6], [0.1, 0.7, 1.2], color="#5d6168")
+    box(f"{A} PROCESSOR back", [px, behind + side * 0.75, 0.6], [PROC_W + 0.2, 0.1, 1.2], color="#5d6168")
+    zones.append(dict(name=f"{A} PROCESSOR", alliance=alliance, piece="algae-2025", center=[round(px, 4), round(behind + side * 0.35, 4), round(PROC_SILL + PROC_H / 2, 4)],
+                      size=[round(PROC_W, 4), 0.7, round(PROC_H + 0.1, 4)], auto_points=6, teleop_points=6, capacity=99))
     # staged pieces on their marks 48 in. from the alliance wall: CORAL upright with ALGAE on top
     for yy in (-1.83, 0.0, 1.83):
         pieces.append(dict(piece="coral-2025", pos=[round(side * (HX - 48 * IN), 4), yy, 0.151], upright=True))

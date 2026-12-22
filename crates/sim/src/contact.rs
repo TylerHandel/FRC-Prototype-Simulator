@@ -104,10 +104,43 @@ pub struct SliceContact {
     pub stiffness: f64,
 }
 
-/// The bristles of every roller slice touching every piece, kept between steps.
-pub type Bristles = HashMap<(u32, u16, u32), Bristle>;
+/// The bristles of every roller slice (or robot shape) touching every piece, kept between steps,
+/// keyed (roller, station, piece). It also counts each (roller, piece) pair's bristles, so a pair
+/// that isn't touching costs one lookup, not one per slice: a field holds hundreds of pieces.
+#[derive(Debug, Clone, Default)]
+pub struct Bristles { map: HashMap<(u32, u16, u32), Bristle>, pairs: HashMap<(u32, u32), u32> }
+
+impl Bristles {
+    pub fn new() -> Self { Self::default() }
+    pub fn clear(&mut self) { self.map.clear(); self.pairs.clear(); }
+    pub fn is_empty(&self) -> bool { self.map.is_empty() }
+    pub fn len(&self) -> usize { self.map.len() }
+    /// whether this roller (or robot shape) has any bristles on this piece
+    pub fn touching(&self, roller: u32, piece: u32) -> bool { self.pairs.contains_key(&(roller, piece)) }
+    pub fn remove(&mut self, key: &(u32, u16, u32)) {
+        let pair = (key.0, key.2);
+        let Some(n) = self.pairs.get_mut(&pair) else { return };
+        if self.map.remove(key).is_some() {
+            *n -= 1;
+            if *n == 0 { self.pairs.remove(&pair); }
+        }
+    }
+    /// forgets every bristle this roller has on this piece (`stations` bounds the station index)
+    pub fn forget(&mut self, roller: u32, piece: u32, stations: usize) {
+        if !self.touching(roller, piece) { return; }
+        for i in 0..stations { self.map.remove(&(roller, i as u16, piece)); }
+        self.pairs.remove(&(roller, piece));
+    }
+    pub fn get_or_insert(&mut self, key: (u32, u16, u32)) -> &mut Bristle {
+        let pairs = &mut self.pairs;
+        self.map.entry(key).or_insert_with(|| { *pairs.entry((key.0, key.2)).or_insert(0) += 1; Bristle::default() })
+    }
+}
 
 const MU_FREE: f64 = 0.04;
+
+/// How far a piece's centre can be from a roller's centre and still touch it.
+pub fn reach(surf: &RollerSurface, kind: &PieceKind) -> f64 { surf.radius + kind.bound() + surf.width / 2.0 }
 
 /// Contacts between one roller and one piece. `key` names the roller and piece for the bristles.
 #[allow(clippy::too_many_arguments)]
@@ -116,16 +149,15 @@ pub fn roller_piece(
     bristles: &mut Bristles, roller_key: u32, piece_key: u32, out: &mut Vec<SliceContact>,
 ) {
     // far apart: nothing, and forget any bristles
-    let reach = surf.radius + kind.bound() + surf.width / 2.0;
-    if len(sub(ps.pos, rs.center)) > reach {
-        for i in 0..3 * surf.slices { bristles.remove(&(roller_key, i as u16, piece_key)); }
+    if len(sub(ps.pos, rs.center)) > reach(surf, kind) {
+        bristles.forget(roller_key, piece_key, 3 * surf.slices);
         return;
     }
     let n = surf.slices;
     let w = surf.width / n as f64;
     for s in 0..n {
         let key = (roller_key, (3 * s) as u16, piece_key);
-        let clear = |bristles: &mut Bristles| { for i in 0..3 { bristles.remove(&(roller_key, key.1 + i, piece_key)); } };
+        let clear = |bristles: &mut Bristles| { if bristles.touching(roller_key, piece_key) { for i in 0..3 { bristles.remove(&(roller_key, key.1 + i, piece_key)); } } };
         let t = (s as f64 + 0.5) / n as f64 - 0.5;
         let mid = add(rs.center, scale(rs.axis, t * surf.width));
         // the slice's middle along the axis, from the piece's centre
@@ -211,7 +243,7 @@ pub fn roller_piece(
             let closing = dot(vrel, normal);
             let fnorm = f_static * weight * (1.0 + surf.loss * (closing / 0.05).tanh());
             let stiffness = k * weight;
-            let (ft, sliding) = tread_friction(surf, rs.axis, normal, vrel, dt, stiffness, fnorm, bristles.entry(station).or_default());
+            let (ft, sliding) = tread_friction(surf, rs.axis, normal, vrel, dt, stiffness, fnorm, bristles.get_or_insert(station));
             out.push(SliceContact { point, force: add(scale(normal, fnorm), ft), normal, depth, wheel_depth: dw, normal_force: fnorm, sliding, stiffness });
         }
     }

@@ -606,14 +606,14 @@
    "shape": {
     "box": {
      "size": [
-      17.5483,
+      11.2033,
       0.1,
       0.5
      ]
     }
    },
    "pos": [
-    0,
+    -3.1725,
     4.0759,
     0.25
    ],
@@ -625,18 +625,87 @@
    "color": "#4a4f55"
   },
   {
-   "name": "South wall",
+   "name": "North wall, past the PROCESSOR",
    "shape": {
     "box": {
      "size": [
-      17.5483,
+      5.6337,
       0.1,
       0.5
      ]
     }
    },
    "pos": [
+    5.9573,
+    4.0759,
+    0.25
+   ],
+   "euler_deg": [
     0,
+    0,
+    0.0
+   ],
+   "color": "#4a4f55"
+  },
+  {
+   "name": "North wall under the PROCESSOR opening",
+   "shape": {
+    "box": {
+     "size": [
+      0.7112,
+      0.1,
+      0.1778
+     ]
+    }
+   },
+   "pos": [
+    2.7848,
+    4.0759,
+    0.0889
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#4a4f55"
+  },
+  {
+   "name": "North wall over the PROCESSOR opening",
+   "shape": {
+    "box": {
+     "size": [
+      0.9112,
+      0.1,
+      0.5142
+     ]
+    }
+   },
+   "pos": [
+    2.7848,
+    4.0759,
+    0.9429
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#5d6168"
+  },
+  {
+   "name": "South wall",
+   "shape": {
+    "box": {
+     "size": [
+      5.6337,
+      0.1,
+      0.5
+     ]
+    }
+   },
+   "pos": [
+    -5.9573,
     -4.0759,
     0.25
    ],
@@ -646,6 +715,75 @@
     0.0
    ],
    "color": "#4a4f55"
+  },
+  {
+   "name": "South wall, past the PROCESSOR",
+   "shape": {
+    "box": {
+     "size": [
+      11.2033,
+      0.1,
+      0.5
+     ]
+    }
+   },
+   "pos": [
+    3.1725,
+    -4.0759,
+    0.25
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#4a4f55"
+  },
+  {
+   "name": "South wall under the PROCESSOR opening",
+   "shape": {
+    "box": {
+     "size": [
+      0.7112,
+      0.1,
+      0.1778
+     ]
+    }
+   },
+   "pos": [
+    -2.7848,
+    -4.0759,
+    0.0889
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#4a4f55"
+  },
+  {
+   "name": "South wall over the PROCESSOR opening",
+   "shape": {
+    "box": {
+     "size": [
+      0.9112,
+      0.1,
+      0.5142
+     ]
+    }
+   },
+   "pos": [
+    -2.7848,
+    -4.0759,
+    0.9429
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#5d6168"
   },
   {
    "name": "Blue alliance wall",
@@ -3541,8 +3679,8 @@
     }
    },
    "pos": [
-    -8.4241,
-    3.6759,
+    -7.9966,
+    3.472,
     0.6
    ],
    "euler_deg": [
@@ -3564,8 +3702,8 @@
     }
    },
    "pos": [
-    -8.4241,
-    -3.6759,
+    -7.9966,
+    -3.472,
     0.6
    ],
    "euler_deg": [
@@ -3576,20 +3714,89 @@
    "color": "#8d8d93"
   },
   {
-   "name": "Blue PROCESSOR",
+   "name": "Blue PROCESSOR floor",
    "shape": {
     "box": {
      "size": [
-      0.8,
-      0.4,
-      0.6
+      0.7112,
+      0.7,
+      0.1778
      ]
     }
    },
    "pos": [
     -2.7848,
-    -4.2259,
-    0.3
+    -4.4759,
+    0.0889
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#5d6168"
+  },
+  {
+   "name": "Blue PROCESSOR side",
+   "shape": {
+    "box": {
+     "size": [
+      0.1,
+      0.7,
+      1.2
+     ]
+    }
+   },
+   "pos": [
+    -3.1904,
+    -4.4759,
+    0.6
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#5d6168"
+  },
+  {
+   "name": "Blue PROCESSOR side",
+   "shape": {
+    "box": {
+     "size": [
+      0.1,
+      0.7,
+      1.2
+     ]
+    }
+   },
+   "pos": [
+    -2.3792,
+    -4.4759,
+    0.6
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#5d6168"
+  },
+  {
+   "name": "Blue PROCESSOR back",
+   "shape": {
+    "box": {
+     "size": [
+      0.9112,
+      0.1,
+      1.2
+     ]
+    }
+   },
+   "pos": [
+    -2.7848,
+    -4.8759,
+    0.6
    ],
    "euler_deg": [
     0,
@@ -6446,8 +6653,8 @@
     }
    },
    "pos": [
-    8.4241,
-    3.6759,
+    7.9966,
+    3.472,
     0.6
    ],
    "euler_deg": [
@@ -6469,8 +6676,8 @@
     }
    },
    "pos": [
-    8.4241,
-    -3.6759,
+    7.9966,
+    -3.472,
     0.6
    ],
    "euler_deg": [
@@ -6481,20 +6688,89 @@
    "color": "#8d8d93"
   },
   {
-   "name": "Red PROCESSOR",
+   "name": "Red PROCESSOR floor",
    "shape": {
     "box": {
      "size": [
-      0.8,
-      0.4,
-      0.6
+      0.7112,
+      0.7,
+      0.1778
      ]
     }
    },
    "pos": [
     2.7848,
-    4.2259,
-    0.3
+    4.4759,
+    0.0889
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#5d6168"
+  },
+  {
+   "name": "Red PROCESSOR side",
+   "shape": {
+    "box": {
+     "size": [
+      0.1,
+      0.7,
+      1.2
+     ]
+    }
+   },
+   "pos": [
+    2.3792,
+    4.4759,
+    0.6
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#5d6168"
+  },
+  {
+   "name": "Red PROCESSOR side",
+   "shape": {
+    "box": {
+     "size": [
+      0.1,
+      0.7,
+      1.2
+     ]
+    }
+   },
+   "pos": [
+    3.1904,
+    4.4759,
+    0.6
+   ],
+   "euler_deg": [
+    0,
+    0,
+    0.0
+   ],
+   "color": "#5d6168"
+  },
+  {
+   "name": "Red PROCESSOR back",
+   "shape": {
+    "box": {
+     "size": [
+      0.9112,
+      0.1,
+      1.2
+     ]
+    }
+   },
+   "pos": [
+    2.7848,
+    4.8759,
+    0.6
    ],
    "euler_deg": [
     0,
@@ -6730,72 +7006,76 @@
    "piece": "coral-2025",
    "alliance": "blue",
    "pos": [
-    -7.8741,
-    3.0259,
+    -7.7468,
+    3.1282,
     0.9
    ],
    "dir": [
-    0.6,
-    -0.8,
+    0.5878,
+    -0.809,
     -0.3
    ],
    "speed": 1.2,
    "interval": 1.5,
-   "reach": 1.3
+   "reach": 1.3,
+   "stock": 29
   },
   {
    "name": "Blue CORAL STATION south",
    "piece": "coral-2025",
    "alliance": "blue",
    "pos": [
-    -7.8741,
-    -3.0259,
+    -7.7468,
+    -3.1282,
     0.9
    ],
    "dir": [
-    0.6,
-    0.8,
+    0.5878,
+    0.809,
     -0.3
    ],
    "speed": 1.2,
    "interval": 1.5,
-   "reach": 1.3
+   "reach": 1.3,
+   "stock": 29
   },
   {
    "name": "Red CORAL STATION north",
    "piece": "coral-2025",
    "alliance": "red",
    "pos": [
-    7.8741,
-    3.0259,
+    7.7468,
+    3.1282,
     0.9
    ],
    "dir": [
-    -0.6,
-    -0.8,
+    -0.5878,
+    -0.809,
     -0.3
    ],
    "speed": 1.2,
    "interval": 1.5,
-   "reach": 1.3
+   "reach": 1.3,
+   "stock": 29
   },
   {
    "name": "Red CORAL STATION south",
    "piece": "coral-2025",
    "alliance": "red",
    "pos": [
-    7.8741,
-    -3.0259,
+    7.7468,
+    -3.1282,
     0.9
    ],
    "dir": [
-    -0.6,
-    0.8,
+    -0.5878,
+    0.809,
     -0.3
    ],
    "speed": 1.2,
    "interval": 1.5,
-   "reach": 1.3
+   "reach": 1.3,
+   "stock": 29
   }
  ],
  "zones": [
@@ -8281,13 +8561,13 @@
    "piece": "algae-2025",
    "center": [
     -2.7848,
-    -3.8259,
-    0.35
+    -4.4759,
+    0.4318
    ],
    "size": [
-    0.8,
-    0.5,
-    0.6
+    0.7112,
+    0.7,
+    0.608
    ],
    "auto_points": 6,
    "teleop_points": 6,
@@ -9793,13 +10073,13 @@
    "piece": "algae-2025",
    "center": [
     2.7848,
-    3.8259,
-    0.35
+    4.4759,
+    0.4318
    ],
    "size": [
-    0.8,
-    0.5,
-    0.6
+    0.7112,
+    0.7,
+    0.608
    ],
    "auto_points": 6,
    "teleop_points": 6,

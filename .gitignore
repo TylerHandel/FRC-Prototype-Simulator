@@ -5,3 +5,4 @@ __pycache__/
 /third_party/
 *.cadpack/
 /dist/
+MUJOCO_LOG.TXT

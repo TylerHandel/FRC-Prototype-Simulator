@@ -144,10 +144,14 @@ pub struct SensorSnap { pub name: String, pub on: bool, pub beam: Option<[V3; 2]
 pub enum PieceWhere { Free, Held { mech: Id }, Scored, Parked }
 
 #[derive(Debug, Clone)]
-struct PieceRt { kind: usize, jnt: usize, body: usize, at: PieceWhere, counted_on_field: bool, shown: Pose, park: V3, soft_geom: Option<usize> }
+struct PieceRt { kind: usize, jnt: usize, body: usize, at: PieceWhere, counted_on_field: bool, shown: Pose, park: V3, soft_geom: Option<usize>, collides: bool }
 
 #[derive(Debug, Clone)]
-struct FeederRt { last: f64 }
+struct FeederRt { last: f64, left: u32, piece: Option<usize> }
+
+/// Where piece `i` is stored while it is off the field (parked, held or gone): far off the field,
+/// 3 m from the next, stored by the engine so it touches nothing and sleeps.
+fn park_spot(i: usize, k: &PieceKind) -> V3 { [200.0 + 3.0 * i as f64, 200.0, k.resting().0 + 0.001] }
 
 /// A link's pose for drawing.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
@@ -461,7 +465,10 @@ impl World {
             };
             piece_kind_idx.push(ki);
             let friction = match kinds[ki].surface.as_str() { "pvc" => 0.45, "playground-rubber" => 0.8, "foam" => 0.7, _ => 0.6 };
-            x.push_str(&kinds[ki].mjcf(&format!("p{i}"), s.pos, s.quat, friction));
+            // a parked piece is compiled at its own parking spot: a store of dozens all at one
+            // point would hand MuJoCo every pair of them to collide at load
+            let (pos, quat) = if s.pos[2] < -10.0 { (park_spot(i, &kinds[ki]), kinds[ki].resting().1) } else { (s.pos, s.quat) };
+            x.push_str(&kinds[ki].mjcf(&format!("p{i}"), pos, quat, friction));
         }
         x.push_str("</worldbody><equality>");
         for j in &r.joints {
@@ -601,10 +608,14 @@ impl World {
             let body = engine.id(Obj::Body, &format!("p{i}")).unwrap();
             let parked = s.pos[2] < -10.0;
             let geom = if kinds[piece_kind_idx[i]].soft() { (0..engine.ngeom()).find(|g| engine.geom_body(*g) == body) } else { None };
-            // The carpet is an infinite collision plane. Store dormant bodies clear of it.
-            PieceRt { kind: piece_kind_idx[i], jnt, body, at: if parked { PieceWhere::Parked } else { PieceWhere::Free }, counted_on_field: false, shown: Pose::new(s.pos, s.quat), park: [200.0 + 3.0 * i as f64, 200.0, 2.0 + kinds[piece_kind_idx[i]].bound()], soft_geom: geom }
+            PieceRt { kind: piece_kind_idx[i], jnt, body, at: if parked { PieceWhere::Parked } else { PieceWhere::Free }, counted_on_field: false, shown: Pose::new(s.pos, s.quat), park: park_spot(i, &kinds[piece_kind_idx[i]]), soft_geom: geom, collides: !parked }
         }).collect();
-        for (i, s) in spawns.iter().enumerate() { engine.set_free(pieces[i].jnt, if pieces[i].at == PieceWhere::Parked { pieces[i].park } else { s.pos }, s.quat, s.lin, s.ang); }
+        for (i, s) in spawns.iter().enumerate() {
+            if pieces[i].at == PieceWhere::Parked {
+                engine.set_free(pieces[i].jnt, pieces[i].park, kinds[pieces[i].kind].resting().1, [0.0; 3], [0.0; 3]);
+                engine.set_stored(pieces[i].body, true);
+            } else { engine.set_free(pieces[i].jnt, s.pos, s.quat, s.lin, s.ang); }
+        }
         let drive = match (&r.drivetrain, scene.mode) {
             (Some(d), Mode::Field | Mode::Carpet | Mode::TestDrive) => {
                 let m = lib.motor(&d.motor).ok_or_else(|| anyhow::anyhow!("no motor {}", d.motor))?;
@@ -632,7 +643,7 @@ impl World {
         }
         engine.forward();
         let root_body = links[0].body;
-        let feeders = game.as_ref().map_or(vec![], |g| g.feeders.iter().map(|_| FeederRt { last: -10.0 }).collect());
+        let feeders = game.as_ref().map_or(vec![], |g| g.feeders.iter().map(|f| FeederRt { last: -10.0, left: f.stock, piece: None }).collect());
         let n_zones = game.as_ref().map_or(0, |g| g.zones.len());
         let mut cmd = Commands::default();
         for d in &r.drives {
@@ -759,9 +770,11 @@ impl World {
                 p.shown = Pose::new(pos, orientation);
             } else {
                 p.at = PieceWhere::Parked;
-                p.shown = Pose::at(p.park);
+                p.shown = Pose::new(p.park, self.kinds[p.kind].resting().1);
             }
             self.engine.set_free(p.jnt, p.shown.pos, p.shown.quat, if i == active { velocity } else { [0.0; 3] }, [0.0; 3]);
+            p.collides = i == active;
+            self.engine.set_stored(p.body, !p.collides);
         }
         self.engine.forward();
         if !self.sensors.is_empty() { self.read_sensors(); }
@@ -959,6 +972,11 @@ impl World {
             for (pi, p) in self.pieces.iter().enumerate() {
                 if p.at != PieceWhere::Free { continue; }
                 let (pos, q) = self.engine.free_pose(p.jnt);
+                // most of a field's pieces are nowhere near: one distance and (rarely) a lookup
+                if len(sub(pos, c)) > contact::reach(&rl.surface, &self.kinds[p.kind]) {
+                    self.bristles.forget(ri as u32, pi as u32, 3 * rl.surface.slices);
+                    continue;
+                }
                 let (lin, ang) = self.engine.velocity_at(p.body, pos);
                 let ps = contact::PieceState { pos, mat: qmat(q), lin, ang };
                 out.clear();
@@ -989,6 +1007,14 @@ impl World {
         }
 
         // ---- soft pieces against the robot's rigid shapes (M5) ----
+        // The robot's shapes as spheres, and a box round them all, once a step: a field can hold
+        // hundreds of soft pieces, nearly all of them nowhere near the robot. A piece's bristles
+        // against robot shape `gi` are keyed (SOFT, gi, piece), so one lookup says it has none.
+        const SOFT: u32 = u32::MAX;
+        let spheres: Vec<(V3, f64)> = self.robot_geoms.iter().map(|(g, _)| (self.engine.geom_pos(*g), self.engine.geom_rbound(*g))).collect();
+        let (lo, hi) = spheres.iter().fold(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]), |(lo, hi), (c, r)| {
+            (std::array::from_fn(|i| lo[i].min(c[i] - r)), std::array::from_fn(|i| hi[i].max(c[i] + r)))
+        });
         for pi in 0..self.pieces.len() {
             let Some(pg) = self.pieces[pi].soft_geom else { continue };
             if self.pieces[pi].at != PieceWhere::Free { continue; }
@@ -996,10 +1022,14 @@ impl World {
             let kind = &self.kinds[self.pieces[pi].kind];
             let (mu_s, mu_k) = match kind.surface.as_str() { "playground-rubber" => (0.9, 0.7), "foam" => (0.8, 0.65), _ => (0.5, 0.4) };
             let (pc, pr) = (self.engine.geom_pos(pg), self.engine.geom_rbound(pg));
+            if (0..3).any(|i| pc[i] + pr < lo[i] || pc[i] - pr > hi[i]) {
+                self.bristles.forget(SOFT, pi as u32, spheres.len());
+                continue;
+            }
             for gi in 0..self.robot_geoms.len() {
                 let (g, li_) = self.robot_geoms[gi];
-                let key = (u32::MAX - g as u32, 0u16, pi as u32);
-                if len(sub(self.engine.geom_pos(g), pc)) > pr + self.engine.geom_rbound(g) { self.bristles.remove(&key); continue; }
+                let key = (SOFT, gi as u16, pi as u32);
+                if len(sub(spheres[gi].0, pc)) > pr + spheres[gi].1 { self.bristles.remove(&key); continue; }
                 let Some((d, _, on_robot)) = self.engine.geom_distance(pg, g, 0.001) else { self.bristles.remove(&key); continue };
                 if d >= 0.0 { self.bristles.remove(&key); continue; }
                 let away = sub(pc, on_robot);
@@ -1008,7 +1038,7 @@ impl World {
                 let lb = self.links[li_].body;
                 let (vr, _) = self.engine.velocity_at(lb, on_robot);
                 let (vp, _) = self.engine.velocity_at(pb, on_robot);
-                let b = self.bristles.entry(key).or_default();
+                let b = self.bristles.get_or_insert(key);
                 let Some(c) = contact::soft_rigid(&self.kinds[self.pieces[pi].kind], -d, n, on_robot, sub(vr, vp), mu_s, mu_k, dt, b) else { continue };
                 self.engine.push(pb, c.force, c.point);
                 self.engine.push(lb, neg(c.force), c.point);
@@ -1149,6 +1179,8 @@ impl World {
                     let lin = add(lv, scale(dir, speed));
                     self.engine.set_free(self.pieces[pi].jnt, hp.pos, quat, lin, [0.0; 3]);
                     self.pieces[pi].at = PieceWhere::Free;
+                    self.pieces[pi].collides = true;
+                    self.engine.set_stored(self.pieces[pi].body, false);
                     relocated = true;
                     self.pieces[pi].shown = Pose::new(hp.pos, quat);
                     self.seat_if_close(pi);
@@ -1201,9 +1233,17 @@ impl World {
                 self.engine.push(self.links[h.link].body, [0.0, 0.0, -m * G], hp.pos);
             }
         }
+        // Put away pieces that are held, gone or parked: once, out of collision detection, so the
+        // body falls asleep there and costs nothing (a feeder's store can hold dozens).
         for p in &mut self.pieces {
-            if matches!(p.at, PieceWhere::Held { .. } | PieceWhere::Scored | PieceWhere::Parked) {
-                self.engine.set_free(p.jnt, p.park, QI, [0.0; 3], [0.0; 3]);
+            let away = matches!(p.at, PieceWhere::Held { .. } | PieceWhere::Scored | PieceWhere::Parked);
+            if away {
+                let (pos, _) = self.engine.free_pose(p.jnt);
+                if len(sub(pos, p.park)) > 0.05 { self.engine.set_free(p.jnt, p.park, self.kinds[p.kind].resting().1, [0.0; 3], [0.0; 3]); }
+            }
+            if p.collides == away {
+                p.collides = !away;
+                self.engine.set_stored(p.body, !p.collides);
             }
         }
         relocated
@@ -1302,12 +1342,24 @@ impl World {
             }
         }
         self.settle.retain(|k, _| still.contains(k));
-        // feeders hand a piece to a robot standing by them
+        // Feeders hand a piece to a robot standing by them, as a HUMAN PLAYER would: once it has
+        // stopped there, not while it already holds one of that kind, and not while the last one is
+        // still on its way (falling or tumbling; one that ends up on the carpet is the robot's
+        // loss), each from its own stock.
         if let Some(root) = self.root_joint.filter(|_| self.scene.game_pieces) {
             let (rp, _) = self.engine.free_pose(root);
+            let (rv, _) = self.engine.velocity_at(self.root_body, rp);
+            let stopped = rv[0].hypot(rv[1]) < 0.3;
             for (fi, fd) in g.feeders.iter().enumerate() {
-                if self.time - self.feeders[fi].last < fd.interval { continue; }
+                if !stopped || self.feeders[fi].left == 0 || self.time - self.feeders[fi].last < fd.interval { continue; }
+                if self.pieces.iter().any(|p| matches!(p.at, PieceWhere::Held { .. }) && self.kinds[p.kind].id == fd.piece) { continue; }
                 if len(sub([fd.pos[0], fd.pos[1], 0.0], [rp[0], rp[1], 0.0])) > fd.reach { continue; }
+                let on_its_way = self.feeders[fi].piece.is_some_and(|pi| {
+                    let p = &self.pieces[pi];
+                    let (pp, _) = self.engine.free_pose(p.jnt);
+                    p.at == PieceWhere::Free && self.time - self.feeders[fi].last < 4.0 && len(self.engine.velocity_at(p.body, pp).0) > 0.2
+                });
+                if on_its_way { continue; }
                 let Some(pi) = self.pieces.iter().position(|p| p.at == PieceWhere::Parked && self.kinds[p.kind].id == fd.piece) else { continue };
                 let k = &self.kinds[self.pieces[pi].kind];
                 let (_, lay) = k.resting();
@@ -1315,7 +1367,11 @@ impl World {
                 let quat = qmul(axis_angle([0.0, 0.0, 1.0], yaw), lay);
                 self.engine.set_free(self.pieces[pi].jnt, fd.pos, quat, scale(norm(fd.dir), fd.speed), [0.0; 3]);
                 self.pieces[pi].at = PieceWhere::Free;
+                self.pieces[pi].collides = true;
+                self.engine.set_stored(self.pieces[pi].body, false);
                 self.feeders[fi].last = self.time;
+                self.feeders[fi].left -= 1;
+                self.feeders[fi].piece = Some(pi);
             }
         }
         // scored pieces that were seated stay; free pieces that leave the field come back to a feeder
