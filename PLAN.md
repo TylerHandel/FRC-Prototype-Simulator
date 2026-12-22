@@ -31,6 +31,10 @@ the way `rebuilt-sim-native/PLAN.md` does.
 
 ## Progress (2026-11-21: M0 to M6)
 
+December 2026: a review fixed the bugs listed in `HANDOFF.md` and wrote `docs/SPEC.md`, the
+behaviour spec. Its gap list (G1 to G37) and build order supersede the "Left to do" column below
+where they overlap.
+
 Built in one pass through M0 to M4. Every gate that can run without a person runs in CI on Linux
 and on Windows. What each milestone has, and what is left:
 

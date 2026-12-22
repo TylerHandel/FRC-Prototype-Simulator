@@ -1,10 +1,13 @@
 # Handoff: FRC Prototype Simulator
 
-For the next person or AI picking this up. Read this first, then `PLAN.md` (the design, every
-decision, and a "Progress" section with what was measured), then the docs it points to.
+For the next person or AI picking this up. Read this first, then `docs/SPEC.md` (how the simulator
+should behave, what's missing, and the order to build it), then `PLAN.md` (the design, every
+decision, and a "Progress" section with what was measured), then the docs they point to.
 
-Last updated 2026-11-22. State: milestones **M0 to M6 are done** and released as **v0.1.3**.
-Next up is **M7 (matches)**. Kickoff is early January 2027.
+Last updated 2026-12-22. State: milestones **M0 to M6 are done** and released as **v0.1.3**. A
+December review fixed the bugs listed under "What's done" and wrote `docs/SPEC.md`. Those fixes
+are on the work branch and not released yet. Next up is the spec's "before kickoff" list (its
+section 16). Kickoff is early January 2027.
 
 ## What it is
 
@@ -38,7 +41,7 @@ battery, and whether it tips. The owner's main interest is comparing compliant w
 | `crates/cli` | `fps`: check, bench, sweep, import, propose (offline), wheels |
 | `assets/library`, `assets/games` | The data files (`tools/make-reefscape.py` writes the REEFSCAPE pack) |
 | `tools/cadread` | The STEP reader (Python and OpenCascade, packaged with PyInstaller for release) |
-| `docs/` | `KICKOFF.md` (game packs), `IMPORTING.md` (CAD), `BENCH.md`, `DEVELOPING.md` |
+| `docs/` | `SPEC.md` (how it should behave, the gap list, the build order), `KICKOFF.md` (game packs), `IMPORTING.md` (CAD), `BENCH.md`, `DEVELOPING.md` |
 
 ## Build, test, run
 
@@ -89,6 +92,17 @@ on Linux, a macOS check, and a Windows job that does everything the release does
   run-until-sensor buttons. Gate met for CORAL on 2910's Spectre (local test).
 - **M6:** sweeps over up to three things with heat map and CSV; game packs from folders with
   plain-word problem lists; the kickoff guide; REBUILT built from it; runs compared in Analyze.
+- **December 2026 review** (commits f48d7b7 to df0524c, each with its tests):
+  - Field rules from the manuals: the PROCESSOR counts ALGAE only through its opening, the HUB is
+    a hexagon, and each CORAL STATION feeds its own 29 CORAL like a human player. Parked pieces
+    sleep, so REEFSCAPE runs at 39.9× (Concept) and 10.0× (Full), REBUILT Full at 4.0×.
+  - Template changes keep each part's role and the student's edits ("Pivots out" used to hand the
+    roller motor's id to the pivot, so the triggers drove the pivot).
+  - Background jobs that die say so; a new sweep can't crash the heat map; "Start a match" from
+    Ctrl+K starts one; the arm starter starts inside the size limits.
+  - A re-import keeps the robot's frame; the import screen says where the Onshape keys came from
+    and can forget them; Cmd on a Mac no longer drives the robot; queued loads build once.
+  - Trackpad zoom, "Frame robot", a wrong key hint, and the version check on Home.
 
 ## What's not done, and known gaps
 
@@ -100,14 +114,21 @@ on Linux, a macOS check, and a Windows job that does everything the release does
 - **M2 leftovers:** four-bar, winch, pneumatics, tank drive.
 - **M3 leftovers:** laying a template over CAD; the 30-minute rigging test and 60 fps check need a
   person and a GPU.
-- **Game packs can't express:** points that change during a match (REBUILT HUB shifts), climbing
-  points, ramps (BUMPs are drawn and driven through: the drivetrain model assumes flat carpet).
-- **Owner asked, not yet built:** the import screen should say where the Onshape keys came from
-  (environment variables or the saved file) and offer to forget them.
+- **The full list is `docs/SPEC.md` section 15 (G1 to G37)**, with sizes and a build order. The
+  biggest: game packs can't say phases, scoring windows (REBUILT's HUB shifts), robot tasks (LEAVE,
+  BARGE, TOWER), piece limits or ranking points (G19); the elevator starter and the intake template
+  start outside the ROBOT PERIMETER (G1, G2); no match card, autopilot benchmark or variants (G22
+  to G24). Robots climb REBUILT's BUMPs, but the drivetrain works out wheel forces as if on flat
+  carpet (G10).
 - The importer's motor and gear guesses are labelled "guessed: check it"; joint gearing is sized
   from the load, roller drives are not.
 
 ## Next: M7 and after (from PLAN.md)
+
+Start with `docs/SPEC.md` section 16. Before kickoff: game-pack phases, scoring windows and robot
+tasks (G19), a legal intake and starters (G1, G2), the match card (G22), realistic starter weights
+and the weigh-in weight (G3, G8), and CI running the app's tests (G35). Then:
+
 
 - **M7, matches:** scripted alliance partners and opponents in Concept (cycle to the nearest
   piece, score, defend), six robots on the field, a HUD. The world holds one robot today
