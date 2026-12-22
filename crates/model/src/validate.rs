@@ -83,8 +83,9 @@ pub fn issues(r: &Robot, lib: &library::Library) -> Vec<Issue> {
         issue(&mut v, Severity::Info, Target::Drivetrain, "No drivetrain: the robot can't drive (fine on the Bench)".into());
     }
     // weight
-    let m = r.weighed_mass.unwrap_or_else(|| r.mass());
-    if m > 68.0 { issue(&mut v, Severity::Warning, Target::Robot, format!("The robot weighs {:.1} lb with bumpers and battery; check the season's limit", m / library::LB)); }
+    if r.drivetrain.is_some() && r.frame.battery_mass + r.frame.bumper_mass > r.frame.chassis_mass {
+        issue(&mut v, Severity::Warning, Target::Robot, "The chassis mass includes the battery and bumpers, but it's less than they weigh".into());
+    }
     // electrical
     if r.electrical.battery_resistance <= 0.0 { issue(&mut v, Severity::Error, Target::Electrical, "The battery needs an internal resistance above zero".into()); }
     // mechanisms

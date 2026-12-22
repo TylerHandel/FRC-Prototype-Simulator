@@ -40,7 +40,9 @@ fn robot(ui: &mut Ui, st: &mut AppState) {
     ch |= num_row(ui, "Bumper thickness", "", &mut f.bumper_thickness, Kind::Length, len);
     ch |= num_row(ui, "Bumper bottom", "Height of the bumpers' bottom edge off the carpet", &mut f.bumper_bottom, Kind::Length, len);
     ch |= num_row(ui, "Bumper height", "", &mut f.bumper_height, Kind::Length, len);
-    ch |= num_row(ui, "Chassis mass", "Drivetrain, battery, electronics and bumpers: everything that isn't a mechanism", &mut f.chassis_mass, Kind::Mass, mass);
+    ch |= num_row(ui, "Chassis mass", "Drivetrain, electronics, structure, battery and bumpers: everything that isn't a mechanism", &mut f.chassis_mass, Kind::Mass, mass);
+    ch |= num_row(ui, "of which battery", "Left off the scale at inspection. An MK ES17-12 is 13.2 lb", &mut f.battery_mass, Kind::Mass, mass);
+    ch |= num_row(ui, "of which bumpers", "Left off the scale at inspection. 15 lb is an estimate for a 27 in. frame: weigh yours", &mut f.bumper_mass, Kind::Mass, mass);
     ch |= num_row(ui, "Chassis CoM height", "How high the chassis's own centre of mass sits", &mut f.chassis_com_height, Kind::Length, len);
     if ch {
         st.doc.edit("~Frame", |p| {
@@ -58,14 +60,14 @@ fn robot(ui: &mut Ui, st: &mut AppState) {
         });
     }
     heading(ui, "Weight");
+    super::weight::show(ui, st, false);
     let total = st.project().robot.mass();
-    hint(ui, &format!("Sum of the parts: {}", library::units::format(total, mass)));
     let mut weighed = st.project().robot.weighed_mass.unwrap_or(total);
     let mut use_w = st.project().robot.weighed_mass.is_some();
-    if ui.checkbox(&mut use_w, "Scale every link to a weighed total").on_hover_text("If you've weighed the real robot: masses are scaled so they add up to it").changed() {
+    if ui.checkbox(&mut use_w, "Scale every link to a weighed total").on_hover_text("If you've weighed the real robot, bumpers and battery on: masses are scaled so they add up to it").changed() {
         st.doc.edit("Weighed total", |p| p.robot.weighed_mass = if use_w { Some(total) } else { None });
     }
-    if use_w && num_row(ui, "Weighed total", "", &mut weighed, Kind::Mass, mass) { st.doc.edit("~Weighed", |p| p.robot.weighed_mass = Some(weighed)); }
+    if use_w && num_row(ui, "Weighed total", "With its bumpers and battery on", &mut weighed, Kind::Mass, mass) { st.doc.edit("~Weighed", |p| p.robot.weighed_mass = Some(weighed)); }
     heading(ui, "Physics level");
     hint(ui, "Concept: pickup zones and holders, fast. Full: rollers really squeeze and slip. Each mechanism has its own; this forces all of them.");
     let mut force = st.project().force_fidelity;

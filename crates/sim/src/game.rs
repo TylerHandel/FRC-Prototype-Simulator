@@ -68,6 +68,12 @@ pub struct RobotSize {
     pub operating_height: Option<f64>,
     #[serde(default)]
     pub one_side: bool,
+    /// the most a robot may weigh at inspection, kg: without bumpers and battery, and without only
+    /// the battery
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weight_with_bumpers: Option<f64>,
     #[serde(default)]
     pub source: String,
 }
@@ -279,8 +285,8 @@ impl GamePack {
         let mut g: GamePack = serde_json::from_str(s).map_err(|e| format!("game.json line {}, column {}: {}", e.line(), e.column(), e))?;
         if let Some(s) = &g.robot_size {
             if s.perimeter <= 0.0 || s.start_height <= 0.0 || s.operating_height.is_some_and(|h| h <= 0.0)
-                || s.start_extension < 0.0 || s.extension < 0.0 {
-                return Err("robot_size needs positive height and perimeter limits and nonnegative extension limits.".into());
+                || s.start_extension < 0.0 || s.extension < 0.0 || s.weight.is_some_and(|w| w <= 0.0) || s.weight_with_bumpers.is_some_and(|w| w <= 0.0) {
+                return Err("robot_size needs positive height, perimeter and weight limits and nonnegative extension limits.".into());
             }
             if !s.source.is_empty() && !s.source.starts_with("https://") { return Err("Use an HTTPS link for robot_size.source, or omit it.".into()); }
         }

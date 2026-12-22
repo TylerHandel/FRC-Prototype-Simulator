@@ -200,6 +200,12 @@ impl Robot {
     }
     /// total mass of the description (links as stated or estimated from their shapes), kg
     pub fn mass(&self) -> f64 { self.links.iter().map(|l| l.mass_or_estimate()).sum() }
+    /// The robot as it drives, bumpers and battery on: what the physics uses, kg.
+    pub fn driven_mass(&self) -> f64 { self.weighed_mass.filter(|w| w.is_finite() && *w > 0.0).unwrap_or_else(|| self.mass()) }
+    /// What inspection weighs (R103 in 2025 and 2026): no bumpers and no battery, kg.
+    pub fn inspection_mass(&self) -> f64 { (self.driven_mass() - self.frame.battery_mass - self.frame.bumper_mass).max(0.0) }
+    /// With its bumpers but no battery (R408), kg.
+    pub fn bumpered_mass(&self) -> f64 { (self.driven_mass() - self.frame.battery_mass).max(0.0) }
     /// Scales the modeled links to the measured robot weight, when one was supplied.
     pub fn mass_scale(&self) -> f64 {
         self.weighed_mass.filter(|w| w.is_finite() && *w > 0.0).map_or(1.0, |w| w / self.mass().max(1e-6))
@@ -236,16 +242,29 @@ pub struct Frame {
     pub bumper_thickness: f64,
     pub bumper_bottom: f64,
     pub bumper_height: f64,
-    /// drivetrain, battery and electronics, kg
+    /// everything that isn't a mechanism, kg: drivetrain, electronics, structure, and the battery
+    /// and bumpers below
     pub chassis_mass: f64,
     /// height of the chassis's centre of mass above the floor, m
     pub chassis_com_height: f64,
+    /// the parts of `chassis_mass` that inspection leaves off the scale, kg
+    #[serde(default = "battery_mass")]
+    pub battery_mass: f64,
+    #[serde(default = "bumper_mass")]
+    pub bumper_mass: f64,
 }
+
+/// An MK ES17-12, the usual FRC battery: 6.0 kg (13.2 lb) on MK's datasheet.
+fn battery_mass() -> f64 { 6.0 }
+/// About 15 lb for a set round a 27 in. frame. Estimated: weigh yours.
+fn bumper_mass() -> f64 { 6.8 }
 
 impl Default for Frame {
     fn default() -> Self {
         Frame { length: 27.0 * 0.0254, width: 27.0 * 0.0254, bumper_thickness: 3.25 * 0.0254, bumper_bottom: 0.025, bumper_height: 5.0 * 0.0254,
-            chassis_mass: 32.0, chassis_com_height: 0.09 }
+            // Estimated: 60 lb for four modules (about 6.3 lb each with motors), frame, pan,
+            // electronics, wiring and superstructure, plus the battery and bumpers.
+            chassis_mass: 40.0, chassis_com_height: 0.09, battery_mass: battery_mass(), bumper_mass: bumper_mass() }
     }
 }
 

@@ -60,8 +60,9 @@ cargo run -p app --release
 The toolchain is pinned to Rust 1.97.1 (Bevy 0.20 needs it); MuJoCo 3.17.0 via `mujoco-rs` 7.1.0.
 The milestone gates are tests in `crates/sim/tests/gates.rs`; run them with `-- --nocapture` to see
 their numbers. Screenshots without a screen: `FPS_SHOT=... xvfb-run ...` (see `DEVELOPING.md` and
-the env hooks at the top of `crates/app/src/shot.rs`). CI (`.github/workflows/ci.yml`) runs tests
-on Linux, a macOS check, and a Windows job that does everything the release does except publish.
+the env hooks at the top of `crates/app/src/shot.rs`). CI (`.github/workflows/ci.yml`) runs every
+crate's tests on Linux, macOS and Windows; the Windows job also does everything the release does
+except publish.
 
 ## Rules you must keep
 
@@ -126,8 +127,7 @@ on Linux, a macOS check, and a Windows job that does everything the release does
 ## Next: M7 and after (from PLAN.md)
 
 Start with `docs/SPEC.md` section 16. Before kickoff: game-pack phases, scoring windows and robot
-tasks (G19), a legal intake and starters (G1, G2), the match card (G22), realistic starter weights
-and the weigh-in weight (G3, G8), and CI running the app's tests (G35). Then:
+tasks (G19), a legal intake and starters (G1, G2), and the match card (G22). Then:
 
 
 - **M7, matches:** scripted alliance partners and opponents in Concept (cycle to the nearest

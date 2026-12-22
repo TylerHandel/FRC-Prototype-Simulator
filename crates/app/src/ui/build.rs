@@ -75,9 +75,8 @@ pub fn tree(ui: &mut Ui, st: &mut AppState) {
         let sel = Selection::Mechanism(m.id);
         if ui.selectable_label(st.sel == sel, format!("{} (from CAD)", m.name)).clicked() { st.sel = sel; }
     }
-    let mass = r.weighed_mass.unwrap_or_else(|| r.mass());
     ui.add_space(4.0);
-    hint(ui, &format!("Weight {} (with bumpers and battery)", library::units::format(mass, st.unit(library::units::Kind::Mass))));
+    super::weight::show(ui, st, true);
 }
 
 /// What's missing (rule 6), and live numbers.

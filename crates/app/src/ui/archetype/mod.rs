@@ -535,9 +535,7 @@ fn chassis(ui: &mut Ui, st: &mut AppState) {
             st.toast("Enter a chassis mass greater than zero.");
         }
     }
-    let r = &st.project().robot;
-    let total = r.weighed_mass.unwrap_or_else(|| r.mass());
-    ui.label(format!("Total with mechanisms   {}", library::units::format(total, unit)));
+    super::weight::show(ui, st, false);
 }
 
 fn set_chassis_mass(r: &mut Robot, mass: f64) {

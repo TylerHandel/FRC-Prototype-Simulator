@@ -64,7 +64,7 @@ impl Template {
     pub fn elevator_default() -> Self {
         Template { wheel_edits: Default::default(), mount: Mount { rotation_deg: [0.0; 3], on: None, offset: [-0.05, 0.0, 0.09] }, params: Params::Elevator {
             stages: 2, travel: 1.45, height: 0.95, width: 0.3, rigging: Rigging::Cascade, spool_diameter: 1.75 * IN,
-            motor: "kraken-x60-foc".into(), motors: 2, ratio: 5.0, carriage_mass: 3.0, stage_mass: 2.5 } }
+            motor: "kraken-x60-foc".into(), motors: 2, ratio: 5.0, carriage_mass: 3.0, stage_mass: 3.0 } }
     }
     pub fn arm_default() -> Self {
         Template { wheel_edits: Default::default(), mount: Mount { rotation_deg: [0.0; 3], on: None, offset: [0.0, 0.0, 0.5] }, params: Params::Arm {
@@ -78,11 +78,11 @@ impl Template {
         Template { wheel_edits: Default::default(), mount: Mount { rotation_deg: [0.0; 3], on: None, offset: [0.0, 0.0, 0.0] }, params: Params::Telescope {
             travel: 0.5, length: 0.6, mass: 2.0, motor: "kraken-x60-foc".into(), motors: 1, ratio: 9.0, spool_diameter: 1.5 * IN } }
     }
-    /// an over-the-bumper CORAL floor intake: one roller pinching the pipe against the carpet
+    /// An over-the-bumper CORAL floor intake. Published intakes weigh 10 to 16 lb; this is 12.
     pub fn intake_default() -> Self {
         Template { wheel_edits: Default::default(), mount: Mount { rotation_deg: [0.0; 3], on: None, offset: [0.0, 0.0, 0.0] }, params: Params::Intake {
             width: 0.5, height: 6.1 * IN, ramp_deg: 30.0, rollers: 2, wheel: "am-compliant-4in-35a".into(), wheels_per_roller: 4,
-            motor: "kraken-x60-foc".into(), ratio: 3.0, mass: 3.0, deploy: false, deploy_ratio: 40.0 } }
+            motor: "kraken-x60-foc".into(), ratio: 3.0, mass: 5.4, deploy: false, deploy_ratio: 40.0 } }
     }
     pub fn claw_default() -> Self {
         Template { wheel_edits: Default::default(), mount: Mount { rotation_deg: [0.0; 3], on: None, offset: [0.0, 0.0, 0.0] }, params: Params::Claw {

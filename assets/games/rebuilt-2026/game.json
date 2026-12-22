@@ -3,7 +3,7 @@
   "name": "REBUILT (2026)",
   "about": "Field model from FIRST’s official REBUILT STEP assembly. Simplified collision surfaces include both slopes of each BUMP and the TRENCH clearance. In the match workspace the HUBs count FUEL regardless of activation. Climbing is unscored.",
   "practice_start": { "pos": [-6.6, -2.1], "yaw_deg": 0 },
-  "robot_size": { "perimeter": 2.794, "start_height": 0.762, "start_extension": 0.0, "extension": 0.3048, "operating_height": 0.762, "one_side": true, "source": "https://firstfrc.blob.core.windows.net/frc2026/Manual/HTML/2026GameManual.htm" },
+  "robot_size": { "perimeter": 2.794, "start_height": 0.762, "start_extension": 0.0, "extension": 0.3048, "operating_height": 0.762, "one_side": true, "weight": 52.1631, "weight_with_bumpers": 61.235, "source": "https://firstfrc.blob.core.windows.net/frc2026/Manual/HTML/2026GameManual.htm" },
   "field": { "length": 16.541, "width": 8.069, "carpet_friction": 1.0 },
   "statics": [
     { "name": "North guardrail", "shape": { "box": { "size": [16.541, 0.1, 0.51] } }, "pos": [0, 4.0845, 0.255], "color": "#4a4f55" },

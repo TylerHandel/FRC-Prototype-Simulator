@@ -180,6 +180,7 @@ game = dict(
     id="reefscape-2025", name="REEFSCAPE (2025)",
     about="Field model from FIRST’s official REEFSCAPE STEP assembly. Simplified collision surfaces and scoring zones support CORAL on branches and in the trough, and ALGAE in the PROCESSOR and NET.",
     robot_size=dict(perimeter=3.048, start_height=1.0668, start_extension=0.0, extension=0.4572,
+                    weight=52.1631, weight_with_bumpers=61.235,
                     source="https://firstfrc.blob.core.windows.net/frc2025/Manual/HTML/2025GameManual.htm"),
     field=dict(length=round(L, 4), width=round(W, 4), carpet_friction=1.0),
     design_reference=dict(name="Reef outline", side=side, top=top),

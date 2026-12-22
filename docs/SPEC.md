@@ -131,12 +131,18 @@ numbers into a working mechanism. It should guarantee these:
 
 ### 4.3 Weight
 
-- **Two weights, both shown.** The weigh-in weight is what R103 counts: no bumpers, no battery, at
-  most 115 lb in 2025. It's shown against the limit. The as-driven weight includes bumpers and
-  battery, and is what the physics uses. *Today:* the as-driven weight only (G8).
-- **Starters weigh what robots like them weigh.** A competitive robot sits near the weight limit,
-  about 140 lb as driven. *Today:* the two robot starters weigh 85 and 99 lb as driven (G3). A light robot
-  accelerates harder and is easier to push, so its cycle times are optimistic.
+- **Three weights, all shown.** *Today:* works.
+  - **At inspection:** what R103 counts, without bumpers and battery. At most 115 lb in 2025 and 2026.
+  - **With bumpers:** what R408 counts, without the battery. At most 135 lb.
+  - **As it drives:** bumpers and battery on. The physics uses this one.
+
+  The game pack gives the limits. A weight over its limit turns yellow and says by how much.
+
+  **Test:** `inspection_leaves_out_bumpers_and_battery_and_holds_the_seasons_limits`.
+- **Starters weigh what robots like them weigh.** A light robot accelerates harder and is easier to
+  push, so its cycle times are optimistic. *Today:* the default base is 60 lb at inspection, and the
+  elevator starter drives at about 124 lb. The battery is MK's 6.0 kg. The 15 lb bumpers and the
+  base's 60 lb are estimates, so weigh yours.
 
 ### 4.4 Drivetrain
 
@@ -428,7 +434,7 @@ The 2027 control system (Systemcore and WPILib 2027) is still changing, so this 
 | Loading a field | Under 0.5 s | REEFSCAPE 0.04 s, with 116 CORAL in the stations' stock; REBUILT 0.10 s |
 | Rebuilding a mechanism | Under 1 ms, so a drag stays smooth | 0.3 ms |
 | Drawing | 60 frames a second with the field showing, on a team laptop | Needs a person and a GPU |
-| Tests | Every crate's tests in CI on Linux, macOS and Windows | The app crate's tests run only locally, and macOS only type-checks three crates (G35) |
+| Tests | Every crate's tests in CI on Linux, macOS and Windows | Works since f31308c |
 | Failures | Nothing hangs or fails silently | Background jobs report failures since 4441a0e. A panic on the simulation thread still freezes the view with no message (G32) |
 
 ## 15. Gaps
@@ -440,12 +446,10 @@ the December 2026 review.
 |---|---|---|---|---|
 | G1 | Starters | "Elevator, claw and ground intake" starts with its intake 17.1 in. and its claw 7.0 in. outside the ROBOT PERIMETER (R102 allows only bumpers) | The first robot a student opens reads "Over limit" | M |
 | G2 | Templates | The intake's "Pivots out" folds to 100° about a pivot over the bumper, and still sits 8.1 in. out | No intake template can start legally | M |
-| G3 | Starters | The robot starters weigh 85 and 99 lb as driven; a robot at the weight limit weighs about 140 lb with bumpers and battery | Acceleration, cycles and defence come out optimistic | S |
 | G4 | Templates | The elevator's rigging setting is ignored | Wrong speeds and motor load for continuous elevators | M |
 | G5 | Templates | Template wheel sizes come from the built-in library only | A custom wheel is drawn and simulated 2 in. across | S |
 | G6 | Templates | The shooter's hood sits 3 cm off | Wrong exit angle, and the drawing is off | S |
 | G7 | Templates | A rebuild finds the student's edits by rebuilding the template with today's code. After an update changes a template, its old output can be taken for edits and kept | A template fix in an update may not reach old projects | S |
-| G8 | Weight | No weigh-in weight (R103: without bumpers and battery) | Students can't check their weight against the rule | S |
 | G9 | Drivetrain | Each wheel's grip is an equal share of the weight | Top-heavy robots accelerate and brake too well | M |
 | G10 | Drivetrain | The drivetrain works out wheel forces in the horizontal plane, with the full weight on the wheels, even on a slope | Speed and traction over REBUILT's BUMPs are only rough | M |
 | G11 | Electrical | Battery voltage and resistance don't change during a match | Late-match brownouts are missed | S |
@@ -472,7 +476,6 @@ the December 2026 review.
 | G32 | Failures | A panic on the simulation thread freezes the view with no message | It looks like a hang | S |
 | G33 | Number fields | A number that doesn't parse snaps back with no message; Esc commits instead of cancelling | Typing feels broken | S |
 | G34 | View | "Hide the collision boxes" waits for something else to rebuild the view | The checkbox seems not to work | S |
-| G35 | Tests | CI doesn't run the app crate's tests, and macOS only type-checks three crates | App regressions can reach a release | S |
 | G36 | 2027 | Systemcore's brownout voltage isn't published yet | 2027 brownout timing is a guess | S, once published |
 | G37 | Speed | The window redraws at full rate even when paused and idle | It drains a laptop's battery in the pits | S |
 
@@ -485,8 +488,8 @@ Kickoff is early January 2027, so put what kickoff weekend needs first.
 1. G19, as much as the 2027 game needs: phases, scoring windows and robot tasks.
 2. G1 and G2: an intake template that pivots from inside the perimeter, and legal starters.
 3. G22: the match card.
-4. G3 and G8: realistic starter weights and the weigh-in weight.
-5. G35: CI runs the app's tests.
+4. ~~G3 and G8: realistic starter weights and the weigh-in weight.~~ Done.
+5. ~~G35: CI runs the app's tests.~~ Done.
 
 **Weeks 1 to 3 of the build season:**
 
@@ -507,11 +510,13 @@ Kickoff is early January 2027, so put what kickoff weekend needs first.
 ## 17. Sources
 
 - 2025 game manual, V13: [2025GameManual.pdf](https://firstfrc.blob.core.windows.net/frc2025/Manual/2025GameManual.pdf).
-  Used: R102 to R105 (size and weight), G409 (pieces held), G428 (CAGE protection), section 5.7
+  Used: R102 to R105 and R408 (size and weight), G409 (pieces held), G428 (CAGE protection), section 5.7
   (CORAL), Table 6-2 (points and ranking points), and section 6's 3 s scoring rules.
 - 2026 game manual, TU22: [2026GameManual.pdf](https://firstfrc.blob.core.windows.net/frc2026/Manual/2026GameManual.pdf).
   Used: Tables 6-2 to 6-5 (shifts, HUB status, points, ranking thresholds), section 6.5's 3 s
   scoring rules, and the HUB and FUEL dimensions.
+- MK, [ES17-12 battery datasheet](https://revrobotics.com/content/docs/ES17-12_User_Guide.pdf): 6.0 kg.
+  Other copies of the sheet say 5.9 and 6.3 kg.
 - WCP, [Kraken X44 motor performance](https://docs.wcproducts.com/welcome/electronics/kraken-x44/kraken-x44-motor/overview-and-features/motor-performance).
 - YAGSL, [standard conversion factors](https://yagsl.yassrobotics.com/reference/standard-conversion-factors.md)
   (swerve module ratios).

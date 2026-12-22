@@ -11,6 +11,7 @@ pub mod home;
 pub mod inspect;
 pub mod rig;
 mod template_fields;
+mod weight;
 pub mod widgets;
 
 /// What a background job has sent since the last look, and whether its thread has ended without a

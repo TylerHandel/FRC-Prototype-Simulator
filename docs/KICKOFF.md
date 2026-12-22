@@ -35,12 +35,16 @@ To add size checks, copy the appropriate dimensions from the new manual into an 
   "extension": 0.3048,
   "operating_height": 0.762,
   "one_side": true,
+  "weight": 52.1631,
+  "weight_with_bumpers": 61.235,
   "source": "https://firstfrc.blob.core.windows.net/frc2026/Manual/HTML/2026GameManual.htm"
 }
 ```
 
 Use `perimeter` for the maximum distance around the chassis. Use `start_extension` and
 `extension` for maximum horizontal reach beyond it at the start and while operating.
+`weight` is the inspection limit in kg, without bumpers and battery (R103), and
+`weight_with_bumpers` is the limit with bumpers on (R408). Omit either if the season has none.
 Omit `operating_height` if height depends on the robot's location. Set `one_side` when a
 robot may extend over only one chassis edge at a time. While the rules are unknown, omit
 `robot_size` and the builder will show measurements with limits marked unavailable.
