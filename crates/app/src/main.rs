@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(not(debug_assertions), not(test)), windows_subsystem = "windows")]
 //! FRC Prototype Simulator: a design tool for FRC robots (PLAN.md). The simulation runs in the
 //! `sim` crate on its own thread (simrun); this draws it (view), takes input (input), and holds the
 //! interface (ui) and the project (state).

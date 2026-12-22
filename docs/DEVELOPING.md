@@ -17,7 +17,7 @@ Rust 1.97.1). Linux needs `libudev-dev` and `libxkbcommon-dev` for the app.
 ## Test
 
 ```bash
-cargo test --workspace --exclude app --release
+cargo test --workspace --release
 ```
 
 The milestone gates are `crates/sim/tests/gates.rs` (the geared lift against spike B, an intake

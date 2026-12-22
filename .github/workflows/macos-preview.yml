@@ -35,7 +35,7 @@ jobs:
       - name: Build and test simulator
         run: |
           cargo build --locked --release -p app
-          cargo test --locked --release --workspace --exclude app
+          cargo test --locked --release --workspace
       - name: Build CAD reader
         run: |
           python -m pip install cadquery-ocp-novtk pyinstaller

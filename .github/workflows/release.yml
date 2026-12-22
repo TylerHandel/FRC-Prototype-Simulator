@@ -26,7 +26,7 @@ jobs:
         shell: pwsh
         run: tools/fetch-mujoco.ps1
       - name: Test
-        run: cargo test --workspace --exclude app --release
+        run: cargo test --workspace --release
       - name: Build
         shell: bash
         run: |

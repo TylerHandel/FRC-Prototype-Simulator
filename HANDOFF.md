@@ -50,7 +50,7 @@ tools/fetch-mujoco.sh
 ```
 
 ```bash
-cargo test --workspace --exclude app --release
+cargo test --workspace --release
 ```
 
 ```bash
